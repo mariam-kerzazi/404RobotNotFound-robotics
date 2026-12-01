@@ -82,7 +82,7 @@ Pins are set for the **ACEBOTT ESP32 Car Shield V2** (QD001 V2 kit), taken from 
 | PIR motion sensor (HC-SR501), watches behind the robot | GPIO34 (input only) |
 | Light strip (UV stand-in) via XY-MOS MOSFET | GPIO22 (I2C header, SCL column) |
 | ACEBOTT LED module (follows the strip) | GPIO21 (I2C header, SDA column) |
-| Robot arm, 5 servos | GPIO 25, 26, 27, 33, 4 (not driven by our firmware yet) |
+| Robot arm, 5 servos (found with `test_06_arm`) | GPIO25 base (turns the arm), GPIO26 lower arm/shoulder (by elimination), GPIO27 upper arm, GPIO33 wrist (turns the claw, opens it slightly), GPIO4 claw. Not driven by the robot firmware yet |
 | Line tracker | GPIO 35, 36, 39 |
 | Still free | IO ports GPIO12 and GPIO2 (3V3). Both are boot pins: GPIO12 must be LOW at power-on |
 
@@ -103,6 +103,8 @@ until you upload `robot_body` again):
 | `test_01_i2c_scan` | nothing else uses the I2C pins 21/22 | prints PASS (no devices) |
 | `test_02_pir` | PIR on GPIO34 | after 60 s warm-up, `PIR 1` when you wave, `PIR 0` a few seconds after you stop |
 | `test_03_lights` | strip on GPIO22, LED module on GPIO21 | strip bright, then clearly dimmer, then off; LED on, off, smooth fade |
+| `test_05_motors` | each wheel alone, forward (batteries on, wheels off the ground) | the named wheel rolls forward |
+| `test_06_arm` | which servo is which joint (batteries on, arm clear); `servo 25` moves only one | middle position, slow wiggle, then limp |
 
 **Upload from the laptop** (unplug the ESP32's USB cable from the Pi and plug it into the laptop):
 

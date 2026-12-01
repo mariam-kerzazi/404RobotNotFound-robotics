@@ -66,5 +66,12 @@ static const bool WHEEL_INVERT[WHEEL_COUNT] = { false, false, false, false };
 #define LED_PIN              21      // ACEBOTT LED module, always follows the strip
 #define LIGHT_PWM_FREQ_HZ    1000
 
+// Robot arm servos (found with esp32/tests/test_06_arm, 2026-11-30). Not driven yet.
+#define ARM_BASE_PIN         25      // turns the whole arm
+#define ARM_SHOULDER_PIN     26      // lower arm (by elimination)
+#define ARM_UPPER_PIN        27      // upper arm
+#define ARM_WRIST_PIN        33      // turns the claw (also opens it slightly)
+#define ARM_CLAW_PIN         4
+
 #define PIR_WARMUP_MS        60000   // HC-SR501 needs about a minute after power-on
 #define PIR_CLEAR_MS         30000   // no motion for this long = allowed to start again
