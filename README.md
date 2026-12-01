@@ -27,6 +27,7 @@ pi/                       Raspberry Pi code
   config.yaml               all Pi settings
   robot/                    one module per subsystem
     serial_link.py            talk to the ESP32
+    vision.py                 find people: camera + AI HAT (YOLOv8s on the Hailo-8L)
     protocol.py               build/read protocol lines
   scripts/                  hardware tests, run them in order
   tests/                    unit tests that run on any laptop (fake ESP32, no hardware)
@@ -142,17 +143,19 @@ Code: [panel/](panel/) (`panel.py` = Flask routes, `checks.py` = status checks, 
 
 ## Step-by-step tests on the real robot
 
-Run from the `pi/` folder on the Pi. Find the serial port with `ls -l /dev/serial/by-id/` and put it in
-`config.yaml` under `serial.port`.
+Run from the `pi/` folder on the Pi (tests 1–4 also run on the laptop with the ESP32 plugged in).
+The ESP32's serial port is found automatically.
 
 | Step | Command | Wheels | Pass when |
 |---|---|---|---|
-| 1 | `python3 scripts/test_01_serial_ping.py` | don't move | firmware version shown, 5 PONGs, distance changes when you wave a hand |
+| 1 | `python3 scripts/test_01_serial_ping.py` | don't move | 5 PONGs, distance changes when you wave a hand |
 | 2 | `python3 scripts/test_02_drive_forward.py` | **off the ground** | all 4 wheels spin forward ~1 s, then stop |
 | 3 | `python3 scripts/test_03_watchdog.py` | **off the ground** | short twitch, `WDT` after about 300 ms |
 | 4 | `python3 scripts/test_04_pir_lights.py` | don't move | unlocks after ~90 s, lights come on, waving at the PIR turns them off and they can't be turned back on |
+| 5 | `python3 scripts/test_05_person_detect.py` (Pi only; `--camera usb` for the webcam, `--save /tmp/p.jpg` for a picture with boxes) | don't move | "nobody" with no one in view, "PERSON" when you walk in, left/right follows you, "NEAR" up close |
 
-On the laptop, add `--port COM5` to test 4.
+**Robot console:** `python3 main.py` (or VS Code: Run and Debug → "Robot: main program"). Type `help`
+for the commands: status, lights, ping, drive, and `look` (person detection, Pi only).
 
 Logs go to `pi/logs/robot.log`.
 
@@ -163,7 +166,7 @@ Logs go to `pi/logs/robot.log`.
 3. Cliff sensor (VL53L0X, pointing down)
 4. IMU (BNO055), optional: driving straight and accurate turns. Off by default (`imu_enabled` in config.yaml)
 5. ✅ PIR safety lock + lights (on the ESP32) — firmware 0.2.0
-6. Person detection: camera + YOLOv8 on the Hailo AI HAT+
+6. ✅ Person detection: camera + YOLOv8s on the Hailo AI HAT+ (`robot/vision.py`), Pi camera or webcam
 7. Behavior engine (fail-safe > cliff > person > obstacle > wander)
 8. Laptop override: manual drive + emergency stop over the network
 9. Arm servos

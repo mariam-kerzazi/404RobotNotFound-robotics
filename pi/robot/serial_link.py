@@ -100,13 +100,22 @@ class SerialLink:
         while time.monotonic() < deadline:
             if self._ready.wait(timeout=0.5):
                 log.info("ESP32 ready (firmware %s)", self.firmware_version)
+                self._forget_connect_noise()
                 return
             if self.ping(timeout=0.3) is not None:
                 log.info("ESP32 answered PING (no READY seen)")
+                self._forget_connect_noise()
                 return
 
         self.close()
         raise LinkError(f"ESP32 on {self.port} did not answer within {self.ready_timeout_s} s")
+
+    def _forget_connect_noise(self) -> None:
+        # Opening the port can put a few garbage bytes on the line, which the
+        # ESP32 answers with "ERR unknown_cmd <garbage>". That isn't a real problem.
+        if self.last_error:
+            log.debug("Ignoring error from while connecting: %s", self.last_error)
+        self.last_error = None
 
     def close(self) -> None:
         if self._ser is None:

@@ -39,6 +39,12 @@
       "type": "debugpy", "request": "launch",
       "program": "${workspaceFolder}/pi/scripts/test_04_pir_lights.py",
       "cwd": "${workspaceFolder}/pi", "console": "integratedTerminal"
+    },
+    {
+      "name": "Test 5: person detection (Pi only: camera + AI HAT)",
+      "type": "debugpy", "request": "launch",
+      "program": "${workspaceFolder}/pi/scripts/test_05_person_detect.py",
+      "cwd": "${workspaceFolder}/pi", "console": "integratedTerminal"
     }
   ]
 }
