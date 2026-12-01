@@ -68,7 +68,7 @@ static const bool WHEEL_INVERT[WHEEL_COUNT] = { false, false, false, false };
 
 // Robot arm servos (found with esp32/tests/test_06_arm, 2026-11-30). Not driven yet.
 #define ARM_BASE_PIN         25      // turns the whole arm
-#define ARM_SHOULDER_PIN     26      // lower arm (by elimination)
+#define ARM_SHOULDER_PIN     26      // shoulder: the joint right above the base
 #define ARM_UPPER_PIN        27      // upper arm
 #define ARM_WRIST_PIN        33      // turns the claw (also opens it slightly)
 #define ARM_CLAW_PIN         4
