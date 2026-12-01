@@ -31,6 +31,7 @@ Commands:
   light <0-255>       lights at a brightness
   ping                round-trip time to the ESP32
   watch [seconds]     live status every 0.5 s (default 10 s; Ctrl+C stops early)
+  look [seconds]      people in front: camera + AI HAT (Pi only, default 5 s)
   drive <dir> [sec]   wheels, dir = forward back left right turnleft turnright (default 1 s)
                       needs the 18650 batteries; wheels off the ground the first time!
   stop                stop the wheels
@@ -52,6 +53,8 @@ class Console:
         self.speed = speed
         self.light_level = 0
         self.drive_confirmed = False
+        self.config = None       # set by main(); used to start the camera for "look"
+        self.eyes = None         # PersonDetector, started on the first "look"
 
     # ---------------------------------------------------------------- display
 
@@ -84,6 +87,39 @@ class Console:
                 time.sleep(0.5)
         except KeyboardInterrupt:
             print()
+
+    def look(self, seconds: float) -> None:
+        if self.eyes is None:
+            try:
+                from robot.vision import PersonDetector
+                eyes = PersonDetector.from_config(self.config)
+                print(f"  starting the {eyes.camera_name} camera and the AI HAT...")
+                eyes.open()
+                self.eyes = eyes
+            except ImportError:
+                print("  look only works on the Pi (camera + AI HAT libraries)")
+                return
+            except Exception as e:
+                print(f"  can't start the camera / AI HAT: {e}")
+                return
+        end = time.monotonic() + seconds
+        try:
+            while time.monotonic() < end:
+                view = self.eyes.look()
+                if view.present:
+                    side = "left" if view.offset < -0.33 else ("right" if view.offset > 0.33 else "ahead")
+                    print(f"  PERSON x{view.count}, {side}, fills {view.height:.0%} of the picture"
+                          f"{', NEAR' if view.near else ''} ({view.score:.0%} sure)")
+                else:
+                    print("  nobody")
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            print()
+
+    def close(self) -> None:
+        if self.eyes is not None:
+            self.eyes.close()
+            self.eyes = None
 
     # ---------------------------------------------------------------- actions
 
@@ -149,6 +185,8 @@ class Console:
                 elif cmd == "ping":
                     rtt = self.link.ping()
                     print(f"  PONG in {rtt * 1000:.1f} ms" if rtt is not None else "  no answer")
+                elif cmd == "look":
+                    self.look(float(args[0]) if args else 5)
                 elif cmd == "watch":
                     self.watch(float(args[0]) if args else 10)
                 elif cmd == "drive" and args:
@@ -190,9 +228,11 @@ def main() -> int:
         with SerialLink.from_config(config) as link:
             time.sleep(1.2)  # let the first PIR / LOCK / DIST messages arrive
             console = Console(link, speed=config["drive"]["test_speed"])
+            console.config = config
             try:
                 console.run()
             finally:
+                console.close()
                 try:
                     link.light(0)  # UV stand-in off whenever we leave
                 except LinkError:
