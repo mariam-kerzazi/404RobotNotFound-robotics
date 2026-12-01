@@ -16,8 +16,21 @@ The Raspberry Pi 5 (brain) talks to the ESP32 (body) over **USB serial at 115200
 | `PING` | "Are you there?" | `PONG` |
 | `MOVE vx vy wz` | Drive. Each value is a fraction of max speed, from `-1.00` to `1.00`. | `ACK MOVE` |
 | `STOP` | Stop all wheels now. (Lights stay as they are.) | `ACK STOP` |
-| `LIGHT level` | Light strip brightness, `0`–`255` (`0` = off). The LED module always copies the strip. Refused while locked, except `LIGHT 0`. | `ACK LIGHT` |
-| `SERVO id angle` | Move arm servo `id` to `angle` degrees (0–180). *Not implemented yet.* | `ACK SERVO` (later) |
+| `LIGHT level` | Light strip under the robot, `0`–`255` (`0` = off). Refused while locked, except `LIGHT 0`. | `ACK LIGHT` |
+| `ARMLIGHT level` | The arm's "sanitize" light (LED module), `0`–`255`, separate from the strip. Refused while locked, except `ARMLIGHT 0`. | `ACK ARMLIGHT` |
+| `ARM b s u w c [ms]` | Smoothly move all 5 joints (base, shoulder, upper arm, wrist, claw) to these angles (0–180). Optional `ms` = how long the move takes (0–20000); left out = as fast as the speed cap allows. Refused while locked. | `ACK ARM`, then `ARMDONE` when it's there |
+| `SERVO joint angle [ms]` | Smoothly move one joint (`0` base … `4` claw); the others stay put. Refused while locked. | `ACK SERVO`, then `ARMDONE` |
+| `ARMSTOP` | Freeze the arm where it is (it keeps holding). | `ACK ARMSTOP` (+ `ARMDONE` if it was moving) |
+| `ARMLIMP` | Stop powering the servos; the arm goes limp and may sag. | `ACK ARMLIMP` |
+
+### How the arm moves
+
+- Every move eases in and out, and in an `ARM` move all joints start and finish together.
+- No joint goes faster than `ARM_MAX_DEG_PER_S` (60°/s); a too-short `ms` is stretched.
+- Each joint is kept inside its limits (`ARM_MIN_DEG` / `ARM_MAX_DEG` in `config.h`); angles outside are clamped.
+- The servos are limp from power-on until the first `ARM`/`SERVO`. A servo can't say where it is, so the
+  first move starts from the rest pose (`ARM_REST`): park the arm there before switching off and the
+  start-up jump is tiny.
 
 ### MOVE directions (robot's point of view)
 
@@ -46,6 +59,7 @@ MOVE 0.00 0.00 0.00    hold still (same as STOP, but counts as a fresh MOVE)
 | `WDT` | The watchdog stopped the motors (see below). |
 | `PIR <state>` | PIR motion sensor: `1` motion, `0` no motion, `-1` still warming up. Sent when it changes and once a second. |
 | `LOCK 1 <reason>` / `LOCK 0` | The safety lock (see rule 4). Reason `warmup` or `person`. Sent when it changes and once a second. |
+| `ARMDONE b s u w c` | An arm move ended (arrived, or frozen by `ARMSTOP` / the safety lock). The 5 joint angles where it is now. |
 
 ## Safety rules (the ESP32 enforces these by itself)
 
@@ -57,13 +71,14 @@ MOVE 0.00 0.00 0.00    hold still (same as STOP, but counts as a fresh MOVE)
 2. **A bad MOVE means stop.** If a `MOVE` line is malformed or out of range, the ESP32 stops the
    motors *and* replies `ERR bad_args MOVE`.
 3. **Boot = stopped.** The motors and lights are off at power-on and after every reset.
-4. **Person nearby = everything off.** The lights stand in for UV, which must never shine on a person.
+4. **Person nearby = everything off.** Both lights stand in for UV, which must never shine on a person.
    The PIR (HC-SR501 on GPIO 34) watches the robot's blind spot behind it.
-   - When it sees motion, the ESP32 itself stops the wheels, turns the lights off, and sends
-     `PIR 1` and `LOCK 1 person`. It doesn't wait for the Pi.
-   - While locked, `MOVE` and `LIGHT` (above 0) are refused with `ERR locked <reason>`.
-   - It unlocks after **30 s with no motion** (`LOCK 0`). Unlocking turns nothing back on: the Pi
-     must send `LIGHT` and `MOVE` again.
+   - When it sees motion, the ESP32 itself stops the wheels, turns **both** lights off, **freezes the
+     arm** where it is, and sends `PIR 1` and `LOCK 1 person`. It doesn't wait for the Pi.
+   - While locked, `MOVE`, `ARM`, `SERVO`, and `LIGHT` / `ARMLIGHT` above 0 are refused with
+     `ERR locked <reason>`.
+   - It unlocks after **30 s with no motion** (`LOCK 0`). Unlocking turns nothing back on and moves
+     nothing: the Pi must send its commands again.
    - After boot the PIR needs 60 s to warm up, so the ESP32 starts locked (`LOCK 1 warmup`) and can
      unlock about 90 s after power-on.
    - Known limitation: the PIR can also fire while the robot itself is driving. For now we accept the

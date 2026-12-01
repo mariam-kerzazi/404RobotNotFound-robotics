@@ -1,0 +1,4 @@
+# Arm poses: [base, shoulder, upper arm, wrist, claw] in degrees.
+# Taught with the robot console (python main.py): joint / nudge, then: pose save <name>
+# 'rest' should match ARM_REST in esp32/robot_body/config.h (the arm's start-up pose).
+rest: [90, 90, 90, 90, 90]

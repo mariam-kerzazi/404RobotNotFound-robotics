@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 // Serial link to the Raspberry Pi (see docs/protocol.md)
 // ---------------------------------------------------------------------------
-#define FIRMWARE_VERSION "0.2.2"
+#define FIRMWARE_VERSION "0.4.0"
 #define SERIAL_BAUD      115200
 #define MAX_LINE_LEN     64      // longest command line we accept
 
@@ -63,15 +63,24 @@ static const bool WHEEL_INVERT[WHEEL_COUNT] = { false, false, false, false };
 // ---------------------------------------------------------------------------
 #define PIR_PIN              34      // HC-SR501 output (input-only pin)
 #define STRIP_PIN            22      // XY-MOS MOSFET trigger -> light strip (UV stand-in)
-#define LED_PIN              21      // ACEBOTT LED module, always follows the strip
+#define LED_PIN              21      // ACEBOTT LED module on the arm: the "sanitize" light (ARMLIGHT)
 #define LIGHT_PWM_FREQ_HZ    1000
 
-// Robot arm servos (found with esp32/tests/test_06_arm, 2026-11-30). Not driven yet.
-#define ARM_BASE_PIN         25      // turns the whole arm
-#define ARM_SHOULDER_PIN     26      // shoulder: the joint right above the base
-#define ARM_UPPER_PIN        27      // upper arm
-#define ARM_WRIST_PIN        33      // turns the claw (also opens it slightly)
-#define ARM_CLAW_PIN         4
+// Robot arm servos (found with esp32/tests/test_06_arm, 2026-11-30).
+#define ARM_BASE_PIN         25      // joint 0: turns the whole arm
+#define ARM_SHOULDER_PIN     26      // joint 1: shoulder, the joint right above the base
+#define ARM_UPPER_PIN        27      // joint 2: upper arm
+#define ARM_WRIST_PIN        33      // joint 3: turns the claw (also opens it slightly)
+#define ARM_CLAW_PIN         4       // joint 4: claw
+
+// Order: base, shoulder, upper arm, wrist, claw.
+// Rest pose: where the arm sits at start-up. 90 everywhere is where test_06 left it.
+// Change these once you've taught a better rest pose (see the console's "pose" commands).
+static const float ARM_REST[5]    = { 90, 90, 90, 90, 90 };
+// Limits keep the servos off their hard end stops. Narrow them if a joint hits the robot.
+static const int   ARM_MIN_DEG[5] = { 10, 10, 10, 10, 10 };
+static const int   ARM_MAX_DEG[5] = { 170, 170, 170, 170, 170 };
+#define ARM_MAX_DEG_PER_S    60      // speed cap: no joint moves faster than this
 
 #define PIR_WARMUP_MS        60000   // HC-SR501 needs about a minute after power-on
 #define PIR_CLEAR_MS         30000   // no motion for this long = allowed to start again

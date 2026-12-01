@@ -5,7 +5,7 @@ The full protocol is described in docs/protocol.md.
 """
 import math
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 
 MAX_LINE_LEN = 64
 
@@ -36,18 +36,67 @@ def encode_ping() -> bytes:
     return b"PING\n"
 
 
-def encode_light(level: int) -> bytes:
-    """Light strip brightness 0..255 (the LED module follows it). 0 = off."""
+ARM_JOINTS = ("base", "shoulder", "upper", "wrist", "claw")  # joint 0..4, same order as the ESP32
+
+
+def _level(level: int) -> int:
     level = int(level)
     if not 0 <= level <= 255:
         raise ValueError(f"light level must be 0..255, got {level}")
-    return f"LIGHT {level}\n".encode("ascii")
+    return level
 
 
-def encode_servo(servo_id: int, angle: int) -> bytes:
-    if not 0 <= int(angle) <= 180:
-        raise ValueError(f"servo angle must be 0..180, got {angle}")
-    return f"SERVO {int(servo_id)} {int(angle)}\n".encode("ascii")
+def _angle(angle: float) -> str:
+    angle = float(angle)
+    if not math.isfinite(angle) or not 0 <= angle <= 180:
+        raise ValueError(f"angle must be 0..180, got {angle}")
+    return f"{round(angle)}"
+
+
+def _ms(ms: int) -> str:
+    ms = int(ms)
+    if not 0 <= ms <= 20000:
+        raise ValueError(f"move time must be 0..20000 ms, got {ms}")
+    return f" {ms}" if ms else ""
+
+
+def encode_light(level: int) -> bytes:
+    """Light strip (under the robot) brightness 0..255. 0 = off."""
+    return f"LIGHT {_level(level)}\n".encode("ascii")
+
+
+def encode_arm_light(level: int) -> bytes:
+    """Arm light (the "sanitize" LED) brightness 0..255. 0 = off."""
+    return f"ARMLIGHT {_level(level)}\n".encode("ascii")
+
+
+def encode_arm(angles, ms: int = 0) -> bytes:
+    """Smoothly move all 5 joints (base, shoulder, upper, wrist, claw) to these angles.
+
+    ms = how long the move should take; 0 = as fast as the ESP32's speed cap allows.
+    """
+    angles = list(angles)
+    if len(angles) != len(ARM_JOINTS):
+        raise ValueError(f"need {len(ARM_JOINTS)} angles, got {len(angles)}")
+    return ("ARM " + " ".join(_angle(a) for a in angles) + _ms(ms) + "\n").encode("ascii")
+
+
+def encode_servo(joint: int, angle: float, ms: int = 0) -> bytes:
+    """Smoothly move one joint (0 base .. 4 claw)."""
+    joint = int(joint)
+    if not 0 <= joint < len(ARM_JOINTS):
+        raise ValueError(f"joint must be 0..{len(ARM_JOINTS) - 1}, got {joint}")
+    return f"SERVO {joint} {_angle(angle)}{_ms(ms)}\n".encode("ascii")
+
+
+def encode_arm_stop() -> bytes:
+    """Freeze the arm where it is (it keeps holding)."""
+    return b"ARMSTOP\n"
+
+
+def encode_arm_limp() -> bytes:
+    """Stop powering the servos: the arm goes limp and may sag."""
+    return b"ARMLIMP\n"
 
 
 # ---------------------------------------------------------------------------
@@ -58,12 +107,14 @@ def encode_servo(servo_id: int, angle: int) -> bytes:
 class Message:
     """One parsed line from the ESP32.
 
-    kind is one of: READY, PONG, ACK, ERR, DIST, WDT, PIR, LOCK, UNKNOWN
+    kind is one of: READY, PONG, ACK, ERR, DIST, WDT, PIR, LOCK, ARMDONE, UNKNOWN
+    ARMDONE puts the 5 joint angles in `angles`.
     """
     kind: str
     value: Optional[int] = None  # DIST: cm (-1 = no echo), PIR: -1/0/1, LOCK: 0/1
     text: str = ""               # READY: version, ACK: command, ERR: code + detail,
                                  # LOCK: reason ("warmup"/"person"), UNKNOWN: whole line
+    angles: Optional[Tuple[int, ...]] = None  # ARMDONE: base, shoulder, upper, wrist, claw
 
 
 def parse_line(line: str) -> Message:
@@ -87,4 +138,8 @@ def parse_line(line: str) -> Message:
             return Message("LOCK", value=0)
         if flag == "1" and reason:
             return Message("LOCK", value=1, text=reason)
+    if head == "ARMDONE":
+        parts = rest.split()
+        if len(parts) == len(ARM_JOINTS) and all(p.lstrip("-").isdigit() for p in parts):
+            return Message("ARMDONE", angles=tuple(int(p) for p in parts))
     return Message("UNKNOWN", text=line)

@@ -27,8 +27,28 @@ def test_lines_fit_in_esp32_buffer():
 
 def test_servo_range_checked():
     assert protocol.encode_servo(2, 90) == b"SERVO 2 90\n"
+    assert protocol.encode_servo(4, 45.4, ms=800) == b"SERVO 4 45 800\n"
     with pytest.raises(ValueError):
         protocol.encode_servo(2, 200)
+    with pytest.raises(ValueError):
+        protocol.encode_servo(5, 90)     # only joints 0..4
+
+
+def test_arm_pose_command():
+    assert protocol.encode_arm([90, 45, 120, 90, 30]) == b"ARM 90 45 120 90 30\n"
+    assert protocol.encode_arm([90] * 5, ms=1500) == b"ARM 90 90 90 90 90 1500\n"
+    assert len(protocol.encode_arm([180] * 5, ms=20000)) <= protocol.MAX_LINE_LEN
+    with pytest.raises(ValueError):
+        protocol.encode_arm([90, 90, 90, 90])          # 4 angles: one missing
+    with pytest.raises(ValueError):
+        protocol.encode_arm([90, 90, 90, 90, -5])
+    with pytest.raises(ValueError):
+        protocol.encode_arm([90] * 5, ms=60000)
+
+
+def test_arm_light_is_separate_from_strip():
+    assert protocol.encode_arm_light(200) == b"ARMLIGHT 200\n"
+    assert protocol.encode_light(200) == b"LIGHT 200\n"
 
 
 def test_light_range_checked():
@@ -57,6 +77,8 @@ def test_light_range_checked():
         ("LOCK 0\n", protocol.Message("LOCK", value=0)),
         ("LOCK 1 person\n", protocol.Message("LOCK", value=1, text="person")),
         ("LOCK 1\n", protocol.Message("UNKNOWN", text="LOCK 1")),
+        ("ARMDONE 90 45 120 90 30\n", protocol.Message("ARMDONE", angles=(90, 45, 120, 90, 30))),
+        ("ARMDONE 90 45\n", protocol.Message("UNKNOWN", text="ARMDONE 90 45")),
         ("\x00\xffets Jun  8 2016\n", protocol.Message("UNKNOWN", text="\x00\xffets Jun  8 2016")),
     ],
 )

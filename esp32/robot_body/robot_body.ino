@@ -7,9 +7,11 @@
 // SAFETY:
 // - Every MOVE only lasts WATCHDOG_MS (300 ms). If the Pi goes quiet,
 //   crashes, or the cable falls out, the wheels stop on their own.
-// - The lights stand in for UV. If the PIR sees motion, the ESP32 itself stops
-//   the wheels and turns the lights off, and refuses MOVE/LIGHT until there
-//   has been no motion for 30 s. It also starts locked while the PIR warms up.
+// - Both lights stand in for UV. If the PIR sees motion, the ESP32 itself stops
+//   the wheels, turns both lights off and freezes the arm, and refuses
+//   MOVE/LIGHT/ARMLIGHT/ARM/SERVO until there has been no motion for 30 s.
+//   It also starts locked while the PIR warms up.
+// - The arm always moves smoothly and below a speed cap (arm.cpp).
 #include <Arduino.h>
 #include <math.h>
 #include <string.h>
@@ -19,6 +21,7 @@
 #include "ultrasonic.h"
 #include "lights.h"
 #include "safety_lock.h"
+#include "arm.h"
 
 // --- incoming line buffer ---
 static char lineBuf[MAX_LINE_LEN + 1];
@@ -105,21 +108,90 @@ static void handleMove() {
   Serial.println("ACK MOVE");
 }
 
-static void handleLight() {
+// Read an angle 0..180 (decimals allowed).
+static bool parseAngle(const char* word, float* out) {
+  if (word == NULL) return false;
+  char* end = NULL;
+  float v = strtof(word, &end);
+  if (end == word || *end != '\0' || !isfinite(v) || v < 0 || v > 180) return false;
+  *out = v;
+  return true;
+}
+
+// Optional move time in ms (0..20000). Missing word = 0 = "as fast as the speed cap allows".
+static bool parseOptionalMs(const char* word, unsigned long* out) {
+  *out = 0;
+  if (word == NULL) return true;
+  char* end = NULL;
+  long v = strtol(word, &end, 10);
+  if (end == word || *end != '\0' || v < 0 || v > 20000) return false;
+  *out = (unsigned long)v;
+  return true;
+}
+
+// LIGHT <level> = strip, ARMLIGHT <level> = arm light. "... 0" is always allowed.
+static void handleLightCommand(const char* name, void (*set)(uint8_t)) {
   int level;
   bool ok = parseLevel(strtok(NULL, " "), &level) && strtok(NULL, " ") == NULL;
   if (!ok) {
-    lightsOff();  // a confusing LIGHT means lights off
-    Serial.println("ERR bad_args LIGHT");
+    set(0);  // a confusing light command means that light off
+    Serial.print("ERR bad_args ");
+    Serial.println(name);
     return;
   }
-  if (level > 0 && safetyLocked()) {  // "LIGHT 0" is always allowed
-    lightsOff();
+  if (level > 0 && safetyLocked()) {
+    set(0);
     replyLocked();
     return;
   }
-  lightsSet((uint8_t)level);
-  Serial.println("ACK LIGHT");
+  set((uint8_t)level);
+  Serial.print("ACK ");
+  Serial.println(name);
+}
+
+// ARM <base> <shoulder> <upper> <wrist> <claw> [ms]
+static void handleArm() {
+  float a[ARM_JOINTS];
+  bool ok = true;
+  for (int j = 0; j < ARM_JOINTS && ok; j++) ok = parseAngle(strtok(NULL, " "), &a[j]);
+  unsigned long ms = 0;
+  ok = ok && parseOptionalMs(strtok(NULL, " "), &ms) && strtok(NULL, " ") == NULL;
+  if (!ok) {
+    armFreeze();  // a confusing arm command means: hold still
+    Serial.println("ERR bad_args ARM");
+    return;
+  }
+  if (safetyLocked()) {
+    armFreeze();
+    replyLocked();
+    return;
+  }
+  armMoveTo(a, ms);
+  Serial.println("ACK ARM");
+}
+
+// SERVO <joint 0-4> <angle> [ms]
+static void handleServo() {
+  const char* jw = strtok(NULL, " ");
+  char* end = NULL;
+  long joint = jw ? strtol(jw, &end, 10) : -1;
+  bool ok = jw && end != jw && *end == '\0' && joint >= 0 && joint < ARM_JOINTS;
+  float angle = 0;
+  unsigned long ms = 0;
+  ok = ok && parseAngle(strtok(NULL, " "), &angle) &&
+       parseOptionalMs(strtok(NULL, " "), &ms) && strtok(NULL, " ") == NULL;
+  if (!ok) {
+    armFreeze();
+    Serial.println("ERR bad_args SERVO");
+    return;
+  }
+  if (safetyLocked()) {
+    armFreeze();
+    replyLocked();
+    return;
+  }
+  armMoveJoint((int)joint, angle, ms);
+  Serial.println("ACK SERVO");
 }
 
 static void handleLine(char* line) {
@@ -134,10 +206,19 @@ static void handleLine(char* line) {
   } else if (strcmp(cmd, "MOVE") == 0) {
     handleMove();
   } else if (strcmp(cmd, "LIGHT") == 0) {
-    handleLight();
+    handleLightCommand("LIGHT", stripSet);
+  } else if (strcmp(cmd, "ARMLIGHT") == 0) {
+    handleLightCommand("ARMLIGHT", armLightSet);
+  } else if (strcmp(cmd, "ARM") == 0) {
+    handleArm();
   } else if (strcmp(cmd, "SERVO") == 0) {
-    // Arm comes later, once we know the servo pins.
-    Serial.println("ERR not_implemented SERVO");
+    handleServo();
+  } else if (strcmp(cmd, "ARMSTOP") == 0) {
+    armFreeze();
+    Serial.println("ACK ARMSTOP");
+  } else if (strcmp(cmd, "ARMLIMP") == 0) {
+    armLimp();
+    Serial.println("ACK ARMLIMP");
   } else {
     Serial.print("ERR unknown_cmd ");
     Serial.println(cmd);
@@ -187,11 +268,12 @@ static void reportDistance() {
   Serial.println(ultrasonicReadCm());
 }
 
-// 4. Watch the PIR. Motion = wheels stopped and lights off, right now.
+// 4. Watch the PIR. Motion = wheels stopped, lights off, arm frozen, right now.
 static void checkSafety() {
   if (safetyUpdate()) {
     safeStop();
-    lightsOff();
+    lightsAllOff();
+    armFreeze();
   }
 }
 
@@ -215,11 +297,25 @@ static void reportState() {
   }
 }
 
+// 6. Step the arm's smooth motion; say "ARMDONE <angles>" when a move ends.
+static void updateArm() {
+  armUpdate();
+  if (armJustFinished()) {
+    Serial.print("ARMDONE");
+    for (int j = 0; j < ARM_JOINTS; j++) {
+      Serial.print(' ');
+      Serial.print((int)lroundf(armAngle(j)));
+    }
+    Serial.println();
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 void setup() {
   lightsBegin();  // first thing: lights off (GPIO 22 floats ON otherwise)
   motorsBegin();  // and the wheels stopped
+  armBegin();     // and the arm limp until the first ARM/SERVO command
   ultrasonicBegin();
   safetyBegin();  // starts LOCKED while the PIR warms up
   Serial.begin(SERIAL_BAUD);
@@ -232,4 +328,5 @@ void loop() {
   checkWatchdog();
   reportDistance();
   reportState();
+  updateArm();
 }

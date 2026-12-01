@@ -12,7 +12,9 @@ class FakeEsp32:
         self.answer = answer            # set False to simulate a dead / unplugged ESP32
         self.distance_cm = distance_cm
         self.lock_reason = lock_reason  # "" = unlocked, or "warmup" / "person"
-        self.light_level = 0
+        self.light_level = 0            # strip
+        self.arm_light_level = 0
+        self.arm = [90, 90, 90, 90, 90]  # joint angles; moves finish instantly here
         self.received = []              # every line the Pi sent, in order
         self.closed = False
         self._out = queue.Queue()
@@ -29,20 +31,30 @@ class FakeEsp32:
             self.received.append(line)
         if not self.answer:
             return len(data)
-        cmd = line.split(" ")[0]
+        words = line.split(" ")
+        cmd = words[0]
         if cmd == "PING":
             self._reply("PONG")
-        elif cmd == "MOVE" and self.lock_reason:
+        elif cmd in ("MOVE", "ARM", "SERVO") and self.lock_reason:
             self._reply(f"ERR locked {self.lock_reason}")
-        elif cmd == "LIGHT":
-            level = int(line.split(" ")[1])
+        elif cmd in ("LIGHT", "ARMLIGHT"):
+            level = int(words[1])
+            attr = "light_level" if cmd == "LIGHT" else "arm_light_level"
             if level > 0 and self.lock_reason:
-                self.light_level = 0
+                setattr(self, attr, 0)
                 self._reply(f"ERR locked {self.lock_reason}")
             else:
-                self.light_level = level
-                self._reply("ACK LIGHT")
-        elif cmd in ("MOVE", "STOP"):
+                setattr(self, attr, level)
+                self._reply(f"ACK {cmd}")
+        elif cmd == "ARM":
+            self.arm = [int(a) for a in words[1:6]]
+            self._reply("ACK ARM")
+            self._reply("ARMDONE " + " ".join(str(a) for a in self.arm))
+        elif cmd == "SERVO":
+            self.arm[int(words[1])] = int(words[2])
+            self._reply("ACK SERVO")
+            self._reply("ARMDONE " + " ".join(str(a) for a in self.arm))
+        elif cmd in ("MOVE", "STOP", "ARMSTOP", "ARMLIMP"):
             self._reply(f"ACK {cmd}")
         else:
             self._reply(f"ERR unknown_cmd {cmd}")
@@ -66,6 +78,7 @@ class FakeEsp32:
         """Simulate the PIR firing: lock, lights off, report it."""
         self.lock_reason = "person"
         self.light_level = 0
+        self.arm_light_level = 0
         self._send_state(pir=1)
 
     def clear(self):

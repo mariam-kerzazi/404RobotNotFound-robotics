@@ -60,6 +60,8 @@ class SerialLink:
         self._distance_time = 0.0
         self._pir: Optional[int] = None      # -1 warming up, 0 quiet, 1 motion
         self._lock_reason: Optional[str] = None  # None = unknown, "" = unlocked
+        self._arm_done = threading.Event()
+        self._arm_angles: Optional[Tuple[int, ...]] = None  # after the last finished arm move
 
         # Things worth checking in tests and logs:
         self.firmware_version: Optional[str] = None
@@ -162,12 +164,46 @@ class SerialLink:
             return False
 
     def light(self, level: int) -> None:
-        """Set the light strip (UV stand-in) 0..255; the LED module follows.
+        """Set the light strip under the robot (UV stand-in), 0..255.
 
         The ESP32 refuses anything above 0 while it is locked (PIR warming up or
         a person seen in the last 30 s) and answers ERR locked.
         """
         self._send(protocol.encode_light(level))
+
+    def arm_light(self, level: int) -> None:
+        """Set the arm light (the "sanitize" LED), 0..255. Refused while locked, like light()."""
+        self._send(protocol.encode_arm_light(level))
+
+    # ------------------------------------------------------------------
+    # Arm (the ESP32 moves it smoothly; see esp32/robot_body/arm.cpp)
+    # ------------------------------------------------------------------
+
+    def arm_move(self, angles, ms: int = 0) -> None:
+        """Start a smooth move of all 5 joints. Use wait_arm() to wait until it's there."""
+        self._arm_done.clear()
+        self._send(protocol.encode_arm(angles, ms))
+
+    def arm_joint(self, joint: int, angle: float, ms: int = 0) -> None:
+        """Start a smooth move of one joint (0 base, 1 shoulder, 2 upper, 3 wrist, 4 claw)."""
+        self._arm_done.clear()
+        self._send(protocol.encode_servo(joint, angle, ms))
+
+    def wait_arm(self, timeout: float = 15.0) -> bool:
+        """Wait for the current arm move to end. False if it didn't (or was refused)."""
+        return self._arm_done.wait(timeout)
+
+    def arm_stop(self) -> None:
+        """Freeze the arm where it is."""
+        self._send(protocol.encode_arm_stop())
+
+    def arm_limp(self) -> None:
+        """Stop powering the servos (the arm may sag)."""
+        self._send(protocol.encode_arm_limp())
+
+    def arm_angles(self) -> Optional[Tuple[int, ...]]:
+        """Joint angles after the last finished arm move, or None if it hasn't moved yet."""
+        return self._arm_angles
 
     def ping(self, timeout: float = 0.5) -> Optional[float]:
         """Send PING. Returns the round-trip time in seconds, or None if no PONG."""
@@ -271,6 +307,9 @@ class SerialLink:
                 else:
                     log.info("ESP32 unlocked: no motion for 30 s")
             self._lock_reason = reason
+        elif msg.kind == "ARMDONE":
+            self._arm_angles = msg.angles
+            self._arm_done.set()
         elif msg.kind == "PONG":
             self._pong.set()
         elif msg.kind == "READY":
@@ -286,6 +325,7 @@ class SerialLink:
             log.warning("ESP32 watchdog stopped the motors (no MOVE for 300 ms)")
         elif msg.kind == "ERR":
             self.last_error = msg.text
+            self._arm_done.set()  # a refused ARM/SERVO never sends ARMDONE: don't leave wait_arm() hanging
             log.error("ESP32 error: %s", msg.text)
         elif msg.kind == "ACK":
             log.debug("<- ACK %s", msg.text)

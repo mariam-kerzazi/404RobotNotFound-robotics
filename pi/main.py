@@ -8,9 +8,10 @@ In VS Code: Run and Debug -> "Robot: main program" (or press F5).
 The ESP32 port is found automatically. Use --port COM5 to choose it yourself.
 
 Safety (all enforced by the ESP32 itself, not just this program):
-- PIR sees motion -> wheels stop and lights (UV stand-in) go off, locked until 30 s of no motion.
+- PIR sees motion -> wheels stop, both lights (UV stand-ins) go off and the arm freezes,
+  locked until 30 s of no motion.
 - Wheels stop by themselves if MOVE isn't repeated every 300 ms.
-- Leaving this program (quit, Ctrl+C or an error) stops the wheels and turns the lights off.
+- Leaving this program (quit, Ctrl+C or an error) stops the wheels and turns both lights off.
 
 Later this file becomes the robot's self-driving program; for now it's a hands-on console.
 """
@@ -19,6 +20,7 @@ import logging
 import sys
 import time
 
+from robot.arm_control import JOINTS, Arm, joint_index
 from robot.config import load_config
 from robot.logsetup import setup_logging
 from robot.ports import find_esp32_port
@@ -27,14 +29,23 @@ from robot.serial_link import LinkError, SerialLink
 HELP = """
 Commands:
   status              everything the robot knows right now (just Enter does this too)
-  on | off            lights (UV stand-in) full on / off; the LED module follows
-  light <0-255>       lights at a brightness
+  on | off            light strip under the robot full on / off
+  light <0-255>       light strip at a brightness
   ping                round-trip time to the ESP32
   watch [seconds]     live status every 0.5 s (default 10 s; Ctrl+C stops early)
   look [seconds]      people in front: camera + AI HAT (Pi only, default 5 s)
   drive <dir> [sec]   wheels, dir = forward back left right turnleft turnright (default 1 s)
                       needs the 18650 batteries; wheels off the ground the first time!
   stop                stop the wheels
+Arm (moves smoothly; a person (PIR) freezes it and turns its light off):
+  arm                 joint angles and saved poses
+  joint <j> <angle>   move one joint, j = base shoulder upper wrist claw (or 0-4)
+  nudge <j> <+-deg>   move one joint a little, e.g. nudge shoulder -5 (for teaching)
+  pose <name>         go to a saved pose, e.g. pose rest
+  pose save <name>    remember where the arm is now, e.g. pose save reach
+  armlight on|off|N   the arm's "sanitize" light (separate from the strip)
+  sanitize [sec]      reach -> arm light + wrist sweep -> off -> rest (default 5 s)
+  armstop | limp      freeze the arm | let the servos go limp (arm may sag)
   help                this list
   quit                lights off, wheels stopped, exit
 """.strip()
@@ -55,6 +66,7 @@ class Console:
         self.drive_confirmed = False
         self.config = None       # set by main(); used to start the camera for "look"
         self.eyes = None         # PersonDetector, started on the first "look"
+        self.arm = Arm(link)
 
     # ---------------------------------------------------------------- display
 
@@ -157,6 +169,59 @@ class Console:
         if self.link.last_error:
             print(f"  ESP32 said: {self.link.last_error}")
 
+    def show_arm(self) -> None:
+        a = self.link.arm_angles()
+        if a is None:
+            print("  arm hasn't moved yet (limp; starts from the rest pose on the first move)")
+        else:
+            print("  arm   " + "  ".join(f"{n} {v}" for n, v in zip(JOINTS, a)))
+        print("  poses " + ", ".join(f"{n} {p}" for n, p in self.arm.poses.items()))
+
+    def arm_result(self, ok: bool) -> None:
+        if ok:
+            a = self.link.arm_angles()
+            print("  arm   " + "  ".join(f"{n} {v}" for n, v in zip(JOINTS, a or [])))
+        elif self.link.is_locked():
+            print(f"  arm stopped: locked ({self.link.lock_reason()}); it unlocks after 30 s with no motion")
+        else:
+            print(f"  arm move failed: {self.link.last_error or 'no answer'}")
+
+    def arm_command(self, cmd: str, args) -> None:
+        if cmd == "arm":
+            self.show_arm()
+        elif cmd == "joint" and len(args) == 2:
+            self.arm_result(self.arm.joint(joint_index(args[0]), float(args[1])))
+        elif cmd == "nudge" and len(args) == 2:
+            self.arm_result(self.arm.nudge(joint_index(args[0]), float(args[1])))
+        elif cmd == "pose" and len(args) == 2 and args[0] == "save":
+            angles = self.arm.save(args[1])
+            print(f"  saved pose {args[1]}: {angles}")
+        elif cmd == "pose" and len(args) == 1:
+            self.arm_result(self.arm.pose(args[0], ms=1500))
+        elif cmd == "armlight" and len(args) == 1:
+            level = {"on": 255, "off": 0}.get(args[0])
+            level = int(args[0]) if level is None else level
+            self.link.last_error = None
+            self.link.arm_light(level)
+            time.sleep(0.2)
+            print(f"  refused: {self.link.last_error}" if self.link.last_error else f"  arm light {level}")
+        elif cmd == "sanitize":
+            result = self.arm.sanitize(float(args[0]) if args else 5.0, on_step=lambda s: print("  " + s))
+            print({
+                "done": "  sanitized, arm back at rest",
+                "person": "  STOPPED: person detected. Light off, arm frozen. Waits 30 s with no motion.",
+                "no_pose": "  teach a 'reach' pose first: move the arm over the item, then: pose save reach",
+                "refused": f"  stopped: {self.link.last_error or self.link.lock_reason() or 'arm did not finish'}",
+            }[result])
+        elif cmd == "armstop":
+            self.link.arm_stop()
+            print("  arm frozen")
+        elif cmd == "limp":
+            self.link.arm_limp()
+            print("  servos limp (the arm may sag)")
+        else:
+            print("  don't know that one; type help")
+
     # ---------------------------------------------------------------- loop
 
     def run(self) -> None:
@@ -194,6 +259,8 @@ class Console:
                 elif cmd == "stop":
                     self.link.stop()
                     print("  stopped")
+                elif cmd in ("arm", "joint", "nudge", "pose", "armlight", "sanitize", "armstop", "limp"):
+                    self.arm_command(cmd, args)
                 else:
                     print("  don't know that one; type help")
             except ValueError as e:
@@ -202,7 +269,9 @@ class Console:
                 print(f"  link problem: {e} (wheels stop by themselves)")
             except KeyboardInterrupt:
                 self.link.stop()
-                print("\n  stopped (Ctrl+C again at the prompt to quit)")
+                self.link.arm_stop()
+                self.link.arm_light(0)
+                print("\n  stopped wheels and arm, arm light off (Ctrl+C again at the prompt to quit)")
 
 
 def main() -> int:
@@ -234,7 +303,8 @@ def main() -> int:
             finally:
                 console.close()
                 try:
-                    link.light(0)  # UV stand-in off whenever we leave
+                    link.light(0)      # both UV stand-ins off whenever we leave
+                    link.arm_light(0)
                 except LinkError:
                     pass
     except LinkError as e:
@@ -243,7 +313,7 @@ def main() -> int:
         return 1
     except KeyboardInterrupt:
         pass
-    print("Bye: wheels stopped, lights off.")
+    print("Bye: wheels stopped, both lights off.")
     return 0
 
 

@@ -101,3 +101,37 @@ def test_lights_on_when_unlocked():
         link.light(120)
         time.sleep(0.2)
         assert fake.light_level == 120
+
+
+def test_arm_move_waits_for_done_and_reports_angles():
+    fake = FakeEsp32()
+    with make_link(fake) as link:
+        link.arm_move([90, 60, 120, 90, 40], ms=500)
+        assert link.wait_arm(timeout=1.0)
+        assert link.arm_angles() == (90, 60, 120, 90, 40)
+        link.arm_joint(4, 10)
+        assert link.wait_arm(timeout=1.0)
+        assert link.arm_angles() == (90, 60, 120, 90, 10)
+
+
+def test_locked_esp32_refuses_arm_and_wait_does_not_hang():
+    fake = FakeEsp32(lock_reason="person")
+    with make_link(fake) as link:
+        time.sleep(0.2)
+        link.arm_move([90, 60, 120, 90, 40])
+        assert link.wait_arm(timeout=1.0)          # released by the ERR, not stuck for 15 s
+        assert link.last_error == "locked person"
+        assert fake.arm == [90, 90, 90, 90, 90]    # didn't move
+
+
+def test_arm_light_and_strip_are_separate():
+    fake = FakeEsp32()
+    with make_link(fake) as link:
+        link.arm_light(255)
+        time.sleep(0.2)
+        assert fake.arm_light_level == 255 and fake.light_level == 0
+        fake.see_person()
+        time.sleep(0.2)
+        link.arm_light(255)
+        time.sleep(0.2)
+        assert fake.arm_light_level == 0
