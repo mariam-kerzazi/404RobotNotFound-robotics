@@ -29,6 +29,12 @@ camera:
   # Logitech Brio 101. This by-id path stays the same across reboots (it's /dev/video8 right now).
   usb_device: /dev/v4l/by-id/usb-046d_Brio_101_2542APPF2UX8-video-index0
 
+# Person detection on the AI HAT+ (Hailo-8L). Uses camera.source above.
+vision:
+  hef: /usr/share/hailo-models/yolov8s_h8l.hef   # YOLOv8s built for the Hailo-8L (comes with hailo-all)
+  person_threshold: 0.5  # ignore "people" the AI is less sure about than this (0..1)
+  near_height: 0.6       # a person filling more than 60 % of the picture's height counts as "near"
+
 drive:
   test_speed: 0.3        # fraction of max speed used by the test scripts
 
