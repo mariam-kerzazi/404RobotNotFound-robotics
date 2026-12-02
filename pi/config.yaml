@@ -46,6 +46,19 @@ power:
 drive:
   test_speed: 0.3        # fraction of max speed used by the test scripts
 
+# Scan-and-explore (robot/explore.py, scripts/explore.py). No IMU or wheel encoders,
+# so turns and distances are TIMED: run scripts/calibrate_motion.py and copy its numbers here.
+explore:
+  scan_steps: 12         # readings per full turn (12 = every 30 degrees)
+  turn_speed: 0.5        # turning speed (fraction of max)
+  turn_deg_per_s: 90     # CALIBRATE: degrees per second at turn_speed
+  drive_speed: 0.6       # driving speed (0.3 was too weak for the back wheels on the floor)
+  drive_cm_per_s: 25     # CALIBRATE: cm per second at drive_speed
+  step_cm: 40            # how far to drive between scans
+  stop_cm: 30            # stop if anything is closer than this
+  min_clear_cm: 60       # a direction needs this much room to be chosen
+  max_range_cm: 300      # "no echo" counts as this far
+
 logging:
   file: logs/robot.log   # relative to the pi/ folder
   level: INFO

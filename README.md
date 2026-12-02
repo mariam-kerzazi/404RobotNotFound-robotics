@@ -30,6 +30,7 @@ pi/                       Raspberry Pi code
     vision.py                 find people: camera + AI HAT (YOLOv8s on the Hailo-8L)
     power.py                  Pi power warnings (under-voltage) + logs/power.csv for battery runtime
     arm_control.py            arm poses and the sanitize routine
+    explore.py                scan-and-explore with the ultrasonic sensor + a rough map (timed, no IMU)
     protocol.py               build/read protocol lines
   scripts/                  hardware tests, run them in order
   tests/                    unit tests that run on any laptop (fake ESP32, no hardware)
@@ -157,6 +158,8 @@ The ESP32's serial port is found automatically.
 | 3 | `python3 scripts/test_03_watchdog.py` | **off the ground** | short twitch, `WDT` after about 300 ms |
 | 4 | `python3 scripts/test_04_pir_lights.py` | don't move | unlocks after ~90 s, lights come on, waving at the PIR turns them off and they can't be turned back on |
 | 5 | `python3 scripts/test_05_person_detect.py` (Pi only; `--camera usb` for the webcam, `--save /tmp/p.jpg` for a picture with boxes) | don't move | "nobody" with no one in view, "PERSON" when you walk in, left/right follows you, "NEAR" up close |
+| 6 | `python3 scripts/calibrate_motion.py` | **on the floor** | prints turn_deg_per_s and drive_cm_per_s; copy them into config.yaml under explore |
+| 7 | `python3 scripts/explore.py --scan-only`, then `--rounds 3` | **on the floor** | scan shows sensible distances; it turns toward open space, stops before obstacles; map saved in logs/maps/ |
 
 **Robot console:** `python3 main.py` (or VS Code: Run and Debug → "Robot: main program"). Type `help`
 for the commands: status, lights, ping, drive, `power`, the arm (`joint`, `pose`, `sanitize`),
