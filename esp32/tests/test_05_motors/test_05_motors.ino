@@ -11,12 +11,14 @@
 //
 // Starts 5 s after reset. Type r + Enter in the serial monitor (115200) to run again,
 // or r 80 + Enter to run again at speed 80 (0..100).
+// "w 4 80 3000" + Enter spins only motor M4 forward at speed 80 for 3 s.
 // Uses the same packets as esp32/robot_body/motor_driver.cpp (ACEBOTT Car Shield V2).
 
 const int MOTOR_UART_TX_PIN = 17;
 const int MOTOR_UART_RX_PIN = 16;
 int speed = 60;                  // 0..100 on the shield
 const int SPIN_MS = 1000;
+const bool AUTO_RUN = false;     // true = run all four wheels 5 s after reset
 
 struct Wheel { const char* name; uint8_t motor; };
 const Wheel WHEELS[] = {
@@ -60,13 +62,29 @@ void setup() {
   delay(1000);
   Serial.println("\nTest 5 starts in 5 s. Wheels OFF THE GROUND!");
   delay(4000);
-  runTest();
+  if (AUTO_RUN) runTest();
 }
 
 void loop() {
   if (!Serial.available()) return;
   String cmd = Serial.readStringUntil('\n');
   cmd.trim();
+  // "w 4 80 3000" = only motor M4, forward, speed 80, for 3000 ms.
+  if (cmd.startsWith("w ")) {
+    int motor = 0, value = 0, ms = 0;
+    if (sscanf(cmd.c_str(), "w %d %d %d", &motor, &value, &ms) == 3 &&
+        motor >= 1 && motor <= 4 && value >= 0 && value <= 100 && ms > 0 && ms <= 10000) {
+      Serial.printf("  motor M%d forward, speed %d, %d ms ... ", motor, value, ms);
+      setMotor(motor, value);
+      delay(ms);
+      setMotor(motor, 0);
+      Serial.println("stopped");
+    } else {
+      Serial.println("use: w <motor 1-4> <speed 0-100> <ms up to 10000>");
+    }
+    Serial.println("Done.");
+    return;
+  }
   if (!cmd.startsWith("r")) return;
   if (cmd.length() > 1) speed = constrain(cmd.substring(1).toInt(), 0, 100);  // "r 80"
   runTest();
