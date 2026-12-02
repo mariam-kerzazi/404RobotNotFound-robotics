@@ -24,9 +24,13 @@ struct Wheel { const char* name; uint8_t motor; };
 const Wheel WHEELS[] = {
   { "front-left  (M1)", 1 },
   { "front-right (M3)", 3 },
-  { "rear-right  (M2)", 2 },
-  { "rear-left   (M4)", 4 },
+  { "rear-left   (M2)", 2 },
+  { "rear-right  (M4)", 4 },
 };
+
+// The arm's servo pins (base, shoulder, upper arm, wrist, claw). This test doesn't move
+// the arm, but left floating these wires pick up motor noise and the servos twitch.
+const int ARM_PINS[] = {25, 26, 27, 33, 4};
 
 // Forward for every wheel: motors 1/2 use direction 1, motors 3/4 (mirrored) use 2.
 void setMotor(uint8_t motor, int value) {
@@ -58,9 +62,11 @@ void setup() {
   Serial2.begin(9600, SERIAL_8N1, MOTOR_UART_RX_PIN, MOTOR_UART_TX_PIN);
   pinMode(21, OUTPUT); digitalWrite(21, LOW);   // lights off
   pinMode(22, OUTPUT); digitalWrite(22, LOW);
+  for (int pin : ARM_PINS) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }  // arm limp, no twitching
   stopAll();
   delay(1000);
-  Serial.println("\nTest 5 starts in 5 s. Wheels OFF THE GROUND!");
+  Serial.println(AUTO_RUN ? "\nTest 5 starts in 5 s. Wheels OFF THE GROUND!"
+                          : "\nTest 5 ready: r = all wheels, w <motor> <speed> <ms> = one wheel.");
   delay(4000);
   if (AUTO_RUN) runTest();
 }

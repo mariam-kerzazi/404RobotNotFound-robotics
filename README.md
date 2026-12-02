@@ -79,7 +79,7 @@ Pins are set for the **ACEBOTT ESP32 Car Shield V2** (QD001 V2 kit), taken from 
 
 | What | Pins |
 |---|---|
-| Motors | Serial2 to the shield's motor chip: TX GPIO17, RX GPIO16, 9600 baud. M1 front-left, M3 front-right, M4 rear-left, M2 rear-right (checked wheel by wheel; rear pair is swapped vs. ACEBOTT's library) |
+| Motors | Serial2 to the shield's motor chip: TX GPIO17, RX GPIO16, 9600 baud. M1 front-left, M3 front-right, M2 rear-left, M4 rear-right (ACEBOTT's standard layout; checked wheel by wheel after rewiring) |
 | Ultrasonic (the car's own sensor) | Trig GPIO13, Echo GPIO14 |
 | PIR motion sensor (HC-SR501), watches behind the robot | GPIO34 (input only) |
 | Light strip (UV stand-in) via XY-MOS MOSFET | GPIO22 (I2C header, SCL column) |

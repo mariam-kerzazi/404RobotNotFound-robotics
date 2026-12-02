@@ -10,9 +10,11 @@
 // the ESP32's hardware serial port instead of SoftwareSerial (more reliable).
 //
 // Motor numbers on OUR robot, checked wheel by wheel with esp32/tests/test_05_motors
-// (2026-12-02). The rear pair is swapped compared with what ACEBOTT's library suggests:
+// (2026-12-02, after rewiring the motors to match ACEBOTT's manual). This is
+// ACEBOTT's standard layout:
 //     M1 = front-left    M3 = front-right
-//     M4 = rear-left     M2 = rear-right
+//     M2 = rear-left     M4 = rear-right
+// If wheels turn in the wrong place, check the motor plugs against the manual first.
 #include <Arduino.h>
 #include "config.h"
 #include "motor_driver.h"
@@ -21,8 +23,8 @@
 static const uint8_t SHIELD_MOTOR[WHEEL_COUNT] = {
   1,  // WHEEL_FL
   3,  // WHEEL_FR
-  4,  // WHEEL_RL
-  2,  // WHEEL_RR
+  2,  // WHEEL_RL
+  4,  // WHEEL_RR
 };
 
 static void sendMotorPacket(uint8_t motor, int pwm) {
