@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 // Serial link to the Raspberry Pi (see docs/protocol.md)
 // ---------------------------------------------------------------------------
-#define FIRMWARE_VERSION "0.4.0"
+#define FIRMWARE_VERSION "0.4.1"
 #define SERIAL_BAUD      115200
 #define MAX_LINE_LEN     64      // longest command line we accept
 
@@ -28,6 +28,11 @@
 // Highest PWM value we ever send to a motor (0..255). MOVE 1.0 maps to this.
 // Start low; raise it once everything is tested.
 #define MAX_PWM          200
+
+// Lowest speed (0..100, the shield's scale) the motors get when they should move at all.
+// Checked on the stand 2026-12-02: 30 only whines, 60 turns all four wheels.
+// On the floor they need more push than in the air.
+#define MOTOR_MIN_SPEED  45
 
 // Wheel numbering used everywhere in this firmware.
 enum Wheel { WHEEL_FL = 0, WHEEL_FR = 1, WHEEL_RL = 2, WHEEL_RR = 3, WHEEL_COUNT = 4 };

@@ -2,32 +2,34 @@
 //
 // !!! Batteries in, ALL FOUR WHEELS OFF THE GROUND (robot on a box). !!!
 //
-// Order: front-left, front-right, rear-left, rear-right, 1 s each at about 30 % speed.
+// Order: front-left, front-right, rear-left, rear-right, 1 s each at 60 % speed.
+// (At 30 % the TT motors only whine: they need roughly 40 %+ just to start turning.)
 // Watch each wheel: its top should roll toward the FRONT of the robot.
 // A wheel that spins backward: set its entry in WHEEL_INVERT in
 // esp32/robot_body/config.h to true. A wheel that doesn't move or the WRONG wheel
 // moves: write down which, the motor plugs (M1-M4) may be swapped.
 //
-// Starts 5 s after reset. Type r + Enter in the serial monitor (115200) to run again.
+// Starts 5 s after reset. Type r + Enter in the serial monitor (115200) to run again,
+// or r 80 + Enter to run again at speed 80 (0..100).
 // Uses the same packets as esp32/robot_body/motor_driver.cpp (ACEBOTT Car Shield V2).
 
 const int MOTOR_UART_TX_PIN = 17;
 const int MOTOR_UART_RX_PIN = 16;
-const int SPEED = 30;            // 0..100 on the shield
+int speed = 60;                  // 0..100 on the shield
 const int SPIN_MS = 1000;
 
 struct Wheel { const char* name; uint8_t motor; };
 const Wheel WHEELS[] = {
   { "front-left  (M1)", 1 },
   { "front-right (M3)", 3 },
-  { "rear-left   (M2)", 2 },
-  { "rear-right  (M4)", 4 },
+  { "rear-right  (M2)", 2 },
+  { "rear-left   (M4)", 4 },
 };
 
 // Forward for every wheel: motors 1/2 use direction 1, motors 3/4 (mirrored) use 2.
-void setMotor(uint8_t motor, int speed) {
+void setMotor(uint8_t motor, int value) {
   uint8_t dir = (motor == 1 || motor == 2) ? 1 : 2;
-  uint8_t packet[5] = { motor, dir, (uint8_t)speed, '\r', '\n' };
+  uint8_t packet[5] = { motor, dir, (uint8_t)value, '\r', '\n' };
   Serial2.write(packet, sizeof(packet));
 }
 
@@ -36,10 +38,10 @@ void stopAll() {
 }
 
 void runTest() {
-  Serial.println("\n=== Test 5: one wheel at a time, forward ===");
+  Serial.printf("\n=== Test 5: one wheel at a time, forward, speed %d ===\n", speed);
   for (const Wheel& w : WHEELS) {
     Serial.printf("  spinning %s ... ", w.name);
-    setMotor(w.motor, SPEED);
+    setMotor(w.motor, speed);
     delay(SPIN_MS);
     setMotor(w.motor, 0);
     Serial.println("stopped");
@@ -62,5 +64,10 @@ void setup() {
 }
 
 void loop() {
-  if (Serial.available() && Serial.read() == 'r') runTest();
+  if (!Serial.available()) return;
+  String cmd = Serial.readStringUntil('\n');
+  cmd.trim();
+  if (!cmd.startsWith("r")) return;
+  if (cmd.length() > 1) speed = constrain(cmd.substring(1).toInt(), 0, 100);  // "r 80"
+  runTest();
 }

@@ -9,10 +9,10 @@
 // This is the same format ACEBOTT's own ACB_SmartCar_V2 library sends. We use
 // the ESP32's hardware serial port instead of SoftwareSerial (more reliable).
 //
-// Motor numbers on the shield (worked out from the library's strafe and turn
-// patterns, and confirmed by another QD001 project):
+// Motor numbers on OUR robot, checked wheel by wheel with esp32/tests/test_05_motors
+// (2026-12-02). The rear pair is swapped compared with what ACEBOTT's library suggests:
 //     M1 = front-left    M3 = front-right
-//     M2 = rear-left     M4 = rear-right
+//     M4 = rear-left     M2 = rear-right
 #include <Arduino.h>
 #include "config.h"
 #include "motor_driver.h"
@@ -21,13 +21,14 @@
 static const uint8_t SHIELD_MOTOR[WHEEL_COUNT] = {
   1,  // WHEEL_FL
   3,  // WHEEL_FR
-  2,  // WHEEL_RL
-  4,  // WHEEL_RR
+  4,  // WHEEL_RL
+  2,  // WHEEL_RR
 };
 
 static void sendMotorPacket(uint8_t motor, int pwm) {
-  // The right-side motors (3 and 4) are mounted mirrored, so ACEBOTT flips
-  // their direction code. Positive pwm = wheel rolls forward on every motor.
+  // Direction code per motor number, as in ACEBOTT's library: motors 1/2 use 1 for
+  // forward, motors 3/4 use 2. Checked on our robot: with these codes all four
+  // wheels roll forward. Positive pwm = wheel rolls forward.
   uint8_t dir;
   if (motor == 1 || motor == 2) {
     dir = pwm > 0 ? 1 : 2;
@@ -35,8 +36,13 @@ static void sendMotorPacket(uint8_t motor, int pwm) {
     dir = pwm > 0 ? 2 : 1;
   }
 
-  // The shield takes 0..100, not 0..255.
-  uint8_t speed = (uint8_t)map(abs(pwm), 0, 255, 0, 100);
+  // The shield takes 0..100, not 0..255. TT motors don't start turning below about
+  // MOTOR_MIN_SPEED (at 30 they only whine), so any non-zero command is lifted into
+  // MOTOR_MIN_SPEED..100. That way slow drive commands still move the robot.
+  uint8_t speed = 0;
+  if (pwm != 0) {
+    speed = (uint8_t)(MOTOR_MIN_SPEED + (long)(100 - MOTOR_MIN_SPEED) * abs(pwm) / 255);
+  }
 
   // ACEBOTT's library never sends the value 40 (it replaces it with 0). We
   // don't know why, so we also avoid it, but use 41 so the wheel keeps turning.
