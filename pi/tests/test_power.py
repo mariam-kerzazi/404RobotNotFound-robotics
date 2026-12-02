@@ -9,6 +9,10 @@ def test_parse_real_vcgencmd_output():
     assert parse_throttled("") is None and parse_volts("") is None
 
 
+def test_describe_rounds_down():
+    assert classify(4.898, 0x0).describe() == "4.89 V LOW (below 4.90 V)"
+
+
 def test_levels():
     assert classify(5.20, 0x0).level == "ok"
     assert classify(4.86, 0x0).level == "low"                     # laptop USB

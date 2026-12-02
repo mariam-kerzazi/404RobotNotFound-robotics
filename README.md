@@ -28,6 +28,8 @@ pi/                       Raspberry Pi code
   robot/                    one module per subsystem
     serial_link.py            talk to the ESP32
     vision.py                 find people: camera + AI HAT (YOLOv8s on the Hailo-8L)
+    power.py                  Pi power warnings (under-voltage) + logs/power.csv for battery runtime
+    arm_control.py            arm poses and the sanitize routine
     protocol.py               build/read protocol lines
   scripts/                  hardware tests, run them in order
   tests/                    unit tests that run on any laptop (fake ESP32, no hardware)
@@ -157,7 +159,9 @@ The ESP32's serial port is found automatically.
 | 5 | `python3 scripts/test_05_person_detect.py` (Pi only; `--camera usb` for the webcam, `--save /tmp/p.jpg` for a picture with boxes) | don't move | "nobody" with no one in view, "PERSON" when you walk in, left/right follows you, "NEAR" up close |
 
 **Robot console:** `python3 main.py` (or VS Code: Run and Debug → "Robot: main program"). Type `help`
-for the commands: status, lights, ping, drive, and `look` (person detection, Pi only).
+for the commands: status, lights, ping, drive, `power`, the arm (`joint`, `pose`, `sanitize`),
+and `look` (person detection, Pi only). It warns when the Pi's power is low, and when it's critical
+it stops the wheels and turns both lights off.
 
 Logs go to `pi/logs/robot.log`.
 

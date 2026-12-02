@@ -22,6 +22,7 @@ vcgencmd only exists on the Pi; on a laptop the monitor reports "unknown".
 """
 import csv
 import logging
+import math
 import re
 import subprocess
 import threading
@@ -52,7 +53,8 @@ class PowerStatus:
         return bool(self.flags is not None and self.flags & UNDERVOLT_NOW)
 
     def describe(self) -> str:
-        v = f"{self.volts:.2f} V" if self.volts is not None else "? V"
+        # Round DOWN so 4.898 shows as 4.89, never "4.90 V (below 4.90 V)".
+        v = f"{math.floor(self.volts * 100) / 100:.2f} V" if self.volts is not None else "? V"
         return f"{v} {self.level.upper()}" + (f" ({self.reason})" if self.reason else "")
 
 
