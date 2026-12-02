@@ -60,6 +60,8 @@ class SerialLink:
         self._distance_time = 0.0
         self._pir: Optional[int] = None      # -1 warming up, 0 quiet, 1 motion
         self._lock_reason: Optional[str] = None  # None = unknown, "" = unlocked
+        self._pir_lock_on: Optional[bool] = None   # testing switch; None = not heard yet
+        self._pir_lock_back_in_s: Optional[int] = None
         self._arm_done = threading.Event()
         self._arm_angles: Optional[Tuple[int, ...]] = None  # after the last finished arm move
 
@@ -263,6 +265,19 @@ class SerialLink:
     def is_locked(self) -> bool:
         return self._lock_reason != ""
 
+    def set_pir_lock(self, enabled: bool) -> None:
+        """FOR TESTING ONLY. False: the PIR no longer stops the robot or the lights.
+        The ESP32 switches it back on by itself after 10 minutes and after every restart."""
+        self._send(protocol.encode_pir_lock(enabled))
+
+    def pir_lock_on(self) -> Optional[bool]:
+        """True = normal (PIR locks), False = switched off for testing, None = not heard yet."""
+        return self._pir_lock_on
+
+    def pir_lock_back_in_s(self) -> Optional[int]:
+        """While switched off: seconds until the ESP32 turns the PIR lock back on by itself."""
+        return self._pir_lock_back_in_s
+
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
@@ -307,6 +322,15 @@ class SerialLink:
                 else:
                     log.info("ESP32 unlocked: no motion for 30 s")
             self._lock_reason = reason
+        elif msg.kind == "PIRLOCK":
+            on = msg.value == 1
+            if on != self._pir_lock_on and self._pir_lock_on is not None:
+                if on:
+                    log.info("PIR lock is ON again")
+                else:
+                    log.warning("PIR lock switched OFF for testing: a person will NOT stop the robot")
+            self._pir_lock_on = on
+            self._pir_lock_back_in_s = None if on else int(msg.text)
         elif msg.kind == "ARMDONE":
             self._arm_angles = msg.angles
             self._arm_done.set()

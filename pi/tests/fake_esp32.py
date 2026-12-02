@@ -14,6 +14,7 @@ class FakeEsp32:
         self.lock_reason = lock_reason  # "" = unlocked, or "warmup" / "person"
         self.light_level = 0            # strip
         self.arm_light_level = 0
+        self.pir_lock_on = True
         self.arm = [90, 90, 90, 90, 90]  # joint angles; moves finish instantly here
         self.received = []              # every line the Pi sent, in order
         self.closed = False
@@ -54,6 +55,12 @@ class FakeEsp32:
             self.arm[int(words[1])] = int(words[2])
             self._reply("ACK SERVO")
             self._reply("ARMDONE " + " ".join(str(a) for a in self.arm))
+        elif cmd == "PIRLOCK":
+            self.pir_lock_on = words[1] == "1"
+            if not self.pir_lock_on:
+                self.lock_reason = ""
+            self._reply("ACK PIRLOCK")
+            self._send_state()
         elif cmd in ("MOVE", "STOP", "ARMSTOP", "ARMLIMP"):
             self._reply(f"ACK {cmd}")
         else:
@@ -89,6 +96,7 @@ class FakeEsp32:
     def _send_state(self, pir=0):
         self._reply(f"PIR {pir}")
         self._reply(f"LOCK 1 {self.lock_reason}" if self.lock_reason else "LOCK 0")
+        self._reply("PIRLOCK 1" if self.pir_lock_on else "PIRLOCK 0 600")
 
     def _reply(self, line: str) -> None:
         self._out.put((line + "\n").encode("ascii"))

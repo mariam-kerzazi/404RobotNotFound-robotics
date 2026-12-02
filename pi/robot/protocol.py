@@ -89,6 +89,11 @@ def encode_servo(joint: int, angle: float, ms: int = 0) -> bytes:
     return f"SERVO {joint} {_angle(angle)}{_ms(ms)}\n".encode("ascii")
 
 
+def encode_pir_lock(enabled: bool) -> bytes:
+    """FOR TESTING: False = the PIR stops locking (the ESP32 turns it back on after 10 min)."""
+    return b"PIRLOCK 1\n" if enabled else b"PIRLOCK 0\n"
+
+
 def encode_arm_stop() -> bytes:
     """Freeze the arm where it is (it keeps holding)."""
     return b"ARMSTOP\n"
@@ -107,7 +112,7 @@ def encode_arm_limp() -> bytes:
 class Message:
     """One parsed line from the ESP32.
 
-    kind is one of: READY, PONG, ACK, ERR, DIST, WDT, PIR, LOCK, ARMDONE, UNKNOWN
+    kind is one of: READY, PONG, ACK, ERR, DIST, WDT, PIR, LOCK, PIRLOCK, ARMDONE, UNKNOWN
     ARMDONE puts the 5 joint angles in `angles`.
     """
     kind: str
@@ -138,6 +143,12 @@ def parse_line(line: str) -> Message:
             return Message("LOCK", value=0)
         if flag == "1" and reason:
             return Message("LOCK", value=1, text=reason)
+    if head == "PIRLOCK":
+        parts = rest.split()
+        if parts == ["1"]:
+            return Message("PIRLOCK", value=1)
+        if len(parts) == 2 and parts[0] == "0" and parts[1].isdigit():
+            return Message("PIRLOCK", value=0, text=parts[1])  # text = seconds until it's back on
     if head == "ARMDONE":
         parts = rest.split()
         if len(parts) == len(ARM_JOINTS) and all(p.lstrip("-").isdigit() for p in parts):

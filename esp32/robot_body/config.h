@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 // Serial link to the Raspberry Pi (see docs/protocol.md)
 // ---------------------------------------------------------------------------
-#define FIRMWARE_VERSION "0.4.2"
+#define FIRMWARE_VERSION "0.5.0"
 #define SERIAL_BAUD      115200
 #define MAX_LINE_LEN     64      // longest command line we accept
 
@@ -89,3 +89,4 @@ static const int   ARM_MAX_DEG[5] = { 170, 170, 170, 170, 170 };
 
 #define PIR_WARMUP_MS        60000   // HC-SR501 needs about a minute after power-on
 #define PIR_CLEAR_MS         30000   // no motion for this long = allowed to start again
+#define PIR_BYPASS_MAX_MS    600000  // testing switch "PIRLOCK 0" turns itself off after 10 min

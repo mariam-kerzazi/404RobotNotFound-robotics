@@ -135,3 +135,18 @@ def test_arm_light_and_strip_are_separate():
         link.arm_light(255)
         time.sleep(0.2)
         assert fake.arm_light_level == 0
+
+
+def test_pir_lock_testing_switch():
+    fake = FakeEsp32(lock_reason="person")
+    with make_link(fake) as link:
+        time.sleep(0.2)
+        assert link.pir_lock_on() is True and link.is_locked()
+        link.set_pir_lock(False)
+        time.sleep(0.2)
+        assert link.pir_lock_on() is False
+        assert link.pir_lock_back_in_s() == 600
+        assert not link.is_locked()
+        link.set_pir_lock(True)
+        time.sleep(0.2)
+        assert link.pir_lock_on() is True and link.pir_lock_back_in_s() is None

@@ -79,6 +79,8 @@ def test_light_range_checked():
         ("LOCK 1\n", protocol.Message("UNKNOWN", text="LOCK 1")),
         ("ARMDONE 90 45 120 90 30\n", protocol.Message("ARMDONE", angles=(90, 45, 120, 90, 30))),
         ("ARMDONE 90 45\n", protocol.Message("UNKNOWN", text="ARMDONE 90 45")),
+        ("PIRLOCK 1\n", protocol.Message("PIRLOCK", value=1)),
+        ("PIRLOCK 0 523\n", protocol.Message("PIRLOCK", value=0, text="523")),
         ("\x00\xffets Jun  8 2016\n", protocol.Message("UNKNOWN", text="\x00\xffets Jun  8 2016")),
     ],
 )

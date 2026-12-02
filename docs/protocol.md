@@ -22,6 +22,7 @@ The Raspberry Pi 5 (brain) talks to the ESP32 (body) over **USB serial at 115200
 | `SERVO joint angle [ms]` | Smoothly move one joint (`0` base … `4` claw); the others stay put. Refused while locked. | `ACK SERVO`, then `ARMDONE` |
 | `ARMSTOP` | Freeze the arm where it is (it keeps holding). | `ACK ARMSTOP` (+ `ARMDONE` if it was moving) |
 | `ARMLIMP` | Stop powering the servos; the arm goes limp and may sag. | `ACK ARMLIMP` |
+| `PIRLOCK 0` / `PIRLOCK 1` | **Testing only.** `0` = the PIR no longer locks anything (it's still read and reported); `1` = normal. The ESP32 sets it back to `1` by itself after **10 minutes** and after every restart. Switching back on needs 30 s of quiet before anything may start. | `ACK PIRLOCK` |
 
 ### How the arm moves
 
@@ -59,6 +60,7 @@ MOVE 0.00 0.00 0.00    hold still (same as STOP, but counts as a fresh MOVE)
 | `WDT` | The watchdog stopped the motors (see below). |
 | `PIR <state>` | PIR motion sensor: `1` motion, `0` no motion, `-1` still warming up. Sent when it changes and once a second. |
 | `LOCK 1 <reason>` / `LOCK 0` | The safety lock (see rule 4). Reason `warmup` or `person`. Sent when it changes and once a second. |
+| `PIRLOCK 1` / `PIRLOCK 0 <s>` | Whether the PIR lock is on. While it's switched off for testing, `<s>` = seconds until it turns itself back on. Sent with `PIR`/`LOCK`. |
 | `ARMDONE b s u w c` | An arm move ended (arrived, or frozen by `ARMSTOP` / the safety lock). The 5 joint angles where it is now. |
 
 ## Safety rules (the ESP32 enforces these by itself)

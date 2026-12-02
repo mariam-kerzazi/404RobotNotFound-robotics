@@ -39,6 +39,7 @@ static unsigned long lastDistMs = 0;
 static unsigned long lastStateMs = 0;
 static int lastPirSent = -2;   // -2 = nothing sent yet
 static int lastLockSent = -1;
+static bool lastBypassSent = false;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -219,6 +220,15 @@ static void handleLine(char* line) {
   } else if (strcmp(cmd, "ARMLIMP") == 0) {
     armLimp();
     Serial.println("ACK ARMLIMP");
+  } else if (strcmp(cmd, "PIRLOCK") == 0) {
+    // FOR TESTING: "PIRLOCK 0" = PIR doesn't lock (back on by itself after 10 min), "PIRLOCK 1" = normal.
+    const char* w = strtok(NULL, " ");
+    if (w != NULL && strtok(NULL, " ") == NULL && (strcmp(w, "0") == 0 || strcmp(w, "1") == 0)) {
+      safetySetBypass(w[0] == '0');
+      Serial.println("ACK PIRLOCK");
+    } else {
+      Serial.println("ERR bad_args PIRLOCK");
+    }
   } else {
     Serial.print("ERR unknown_cmd ");
     Serial.println(cmd);
@@ -281,11 +291,13 @@ static void checkSafety() {
 static void reportState() {
   int pir = pirState();
   int lock = (int)safetyReason();
-  bool changed = (pir != lastPirSent) || (lock != lastLockSent);
+  bool bypass = safetyBypassed();
+  bool changed = (pir != lastPirSent) || (lock != lastLockSent) || (bypass != lastBypassSent);
   if (!changed && millis() - lastStateMs < STATE_PERIOD_MS) return;
   lastStateMs = millis();
   lastPirSent = pir;
   lastLockSent = lock;
+  lastBypassSent = bypass;
 
   Serial.print("PIR ");
   Serial.println(pir);
@@ -294,6 +306,12 @@ static void reportState() {
     Serial.println(safetyReasonName());
   } else {
     Serial.println("LOCK 0");
+  }
+  if (bypass) {
+    Serial.print("PIRLOCK 0 ");                       // testing switch is on: say so every second
+    Serial.println(safetyBypassLeftMs() / 1000);       // seconds until it turns itself back on
+  } else {
+    Serial.println("PIRLOCK 1");
   }
 }
 

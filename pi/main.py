@@ -36,6 +36,8 @@ Commands:
   light <0-255>       light strip at a brightness
   ping                round-trip time to the ESP32
   power               the Pi's power supply (voltage, under-voltage)
+  pir off | pir on    TESTING ONLY: stop/start the PIR locking the robot
+                      (it turns itself back on after 10 min and when the ESP32 restarts)
   watch [seconds]     live status every 0.5 s (default 10 s; Ctrl+C stops early)
   look [seconds]      people in front: camera + AI HAT (Pi only, default 5 s)
   drive <dir> [sec]   wheels, dir = forward back left right turnleft turnright (default 1 s)
@@ -82,6 +84,8 @@ class Console:
         reason = self.link.lock_reason()
         lock = "unknown (treat as locked)" if reason is None else (f"LOCKED ({reason})" if reason else "unlocked")
         line = f"distance {dist:>9} | PIR {pir:<10} | {lock:<17} | lights {self.light_level}"
+        if self.link.pir_lock_on() is False:
+            line += f" | PIR LOCK OFF ({self.link.pir_lock_back_in_s()} s left)"
         if self.power is not None and self.power.status().level != "unknown":
             line += f" | power {self.power.status().describe()}"
         return line
@@ -287,6 +291,16 @@ class Console:
                     self.set_lights(0)
                 elif cmd == "light" and len(args) == 1:
                     self.set_lights(int(args[0]))
+                elif cmd == "pir" and args in (["off"], ["on"]):
+                    self.link.set_pir_lock(args[0] == "on")
+                    time.sleep(1.2)  # the ESP32 reports PIRLOCK once a second
+                    if self.link.pir_lock_on() is False:
+                        print("  !!! PIR LOCK OFF (testing): a person behind the robot will NOT stop it.")
+                        print(f"  !!! Back on by itself in {self.link.pir_lock_back_in_s()} s, or type: pir on")
+                    elif self.link.pir_lock_on():
+                        print("  PIR lock ON: motion stops the robot again (needs 30 s of quiet to unlock)")
+                    else:
+                        print("  no answer about the PIR lock: is the ESP32 firmware 0.5.0 or newer?")
                 elif cmd == "power":
                     self.show_power()
                 elif cmd == "ping":

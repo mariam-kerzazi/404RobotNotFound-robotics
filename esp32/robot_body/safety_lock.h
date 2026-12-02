@@ -16,3 +16,9 @@ bool safetyLocked();
 LockReason safetyReason();
 const char* safetyReasonName();
 int pirState();   // -1 = warming up, 0 = no motion, 1 = motion
+
+// FOR TESTING ONLY: switch the PIR lock off (the PIR is still read and reported).
+// It switches itself back on after PIR_BYPASS_MAX_MS and after every reset.
+void safetySetBypass(bool off);
+bool safetyBypassed();
+unsigned long safetyBypassLeftMs();
