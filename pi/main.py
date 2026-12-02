@@ -12,6 +12,8 @@ Safety (all enforced by the ESP32 itself, not just this program):
   locked until 30 s of no motion.
 - Wheels stop by themselves if MOVE isn't repeated every 300 ms.
 - Leaving this program (quit, Ctrl+C or an error) stops the wheels and turns both lights off.
+- Pi power is checked every 5 s. Low = warning. Critical (under-voltage right now) = wheels
+  stopped and both lights off, because the Pi may shut off any moment.
 
 Later this file becomes the robot's self-driving program; for now it's a hands-on console.
 """
@@ -24,6 +26,7 @@ from robot.arm_control import JOINTS, Arm, joint_index
 from robot.config import load_config
 from robot.logsetup import setup_logging
 from robot.ports import find_esp32_port
+from robot.power import PowerMonitor, PowerStatus
 from robot.serial_link import LinkError, SerialLink
 
 HELP = """
@@ -32,6 +35,7 @@ Commands:
   on | off            light strip under the robot full on / off
   light <0-255>       light strip at a brightness
   ping                round-trip time to the ESP32
+  power               the Pi's power supply (voltage, under-voltage)
   watch [seconds]     live status every 0.5 s (default 10 s; Ctrl+C stops early)
   look [seconds]      people in front: camera + AI HAT (Pi only, default 5 s)
   drive <dir> [sec]   wheels, dir = forward back left right turnleft turnright (default 1 s)
@@ -67,6 +71,7 @@ class Console:
         self.config = None       # set by main(); used to start the camera for "look"
         self.eyes = None         # PersonDetector, started on the first "look"
         self.arm = Arm(link)
+        self.power = None        # PowerMonitor, set by main()
 
     # ---------------------------------------------------------------- display
 
@@ -76,7 +81,10 @@ class Console:
         pir = {None: "?", -1: "warming up", 0: "quiet", 1: "MOTION"}[self.link.pir()]
         reason = self.link.lock_reason()
         lock = "unknown (treat as locked)" if reason is None else (f"LOCKED ({reason})" if reason else "unlocked")
-        return f"distance {dist:>9} | PIR {pir:<10} | {lock:<17} | lights {self.light_level}"
+        line = f"distance {dist:>9} | PIR {pir:<10} | {lock:<17} | lights {self.light_level}"
+        if self.power is not None and self.power.status().level != "unknown":
+            line += f" | power {self.power.status().describe()}"
+        return line
 
     def show_status(self) -> None:
         link = self.link
@@ -90,6 +98,35 @@ class Console:
             print(f"  last error {link.last_error}")
         if link.is_locked():
             print("  (while locked the ESP32 refuses lights and driving; it unlocks after 30 s with no motion)")
+        if self.power is not None and self.power.status().level in ("low", "critical"):
+            print(f"  POWER      {self.power.status().describe()}")
+
+    def show_power(self) -> None:
+        if self.power is None or self.power.status().level == "unknown":
+            print("  power      can't read it here (only on the Pi)")
+            return
+        s = self.power.check()
+        print(f"  power      {s.describe()}")
+        if s.level == "low":
+            print("             (laptop USB or a weak battery: fine for code, not for driving or the AI HAT)")
+        elif s.level == "critical":
+            print("             (stop and shut down soon: sudo shutdown -h now)")
+
+    def on_power_change(self, s: PowerStatus) -> None:
+        """Called from the power monitor's thread when the level changes."""
+        if s.level == "critical":
+            try:
+                self.link.stop()
+                self.link.light(0)
+                self.link.arm_light(0)
+            except LinkError:
+                pass
+            print(f"\n  !!! POWER CRITICAL: {s.describe()}. Wheels stopped, lights off."
+                  "\n  !!! Charge/swap the Pi's battery. Shut down: sudo shutdown -h now", flush=True)
+        elif s.level == "low":
+            print(f"\n  ! Power low: {s.describe()}", flush=True)
+        else:
+            print(f"\n  power OK: {s.describe()}", flush=True)
 
     def watch(self, seconds: float) -> None:
         end = time.monotonic() + seconds
@@ -155,6 +192,9 @@ class Console:
             return
         if self.link.is_locked():
             print(f"  locked ({self.link.lock_reason()}): the ESP32 won't drive yet")
+            return
+        if self.power is not None and self.power.status().level == "critical":
+            print(f"  not driving: Pi power is critical ({self.power.status().describe()})")
             return
         if not self.drive_confirmed:
             answer = input("  Wheels off the ground (or floor clear)? Type y: ")
@@ -247,6 +287,8 @@ class Console:
                     self.set_lights(0)
                 elif cmd == "light" and len(args) == 1:
                     self.set_lights(int(args[0]))
+                elif cmd == "power":
+                    self.show_power()
                 elif cmd == "ping":
                     rtt = self.link.ping()
                     print(f"  PONG in {rtt * 1000:.1f} ms" if rtt is not None else "  no answer")
@@ -298,9 +340,12 @@ def main() -> int:
             time.sleep(1.2)  # let the first PIR / LOCK / DIST messages arrive
             console = Console(link, speed=config["drive"]["test_speed"])
             console.config = config
+            console.power = PowerMonitor.from_config(config, on_change=console.on_power_change)
+            console.power.start()
             try:
                 console.run()
             finally:
+                console.power.stop()
                 console.close()
                 try:
                     link.light(0)      # both UV stand-ins off whenever we leave

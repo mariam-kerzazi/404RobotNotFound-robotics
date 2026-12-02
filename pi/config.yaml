@@ -35,6 +35,14 @@ vision:
   person_threshold: 0.5  # ignore "people" the AI is less sure about than this (0..1)
   near_height: 0.6       # a person filling more than 60 % of the picture's height counts as "near"
 
+# Pi power warnings (robot/power.py). The Pi 5 wants about 5.1 V; it flags under-voltage below ~4.63 V.
+power:
+  warn_volts: 4.90       # below this = "low" warning (laptop USB, or the battery getting weak)
+  critical_volts: 4.75   # below this, or under-voltage right now = "critical": stop, lights off
+  check_every_s: 5
+  log_every_s: 60        # one line in csv_file per minute, to measure battery runtime
+  csv_file: logs/power.csv
+
 drive:
   test_speed: 0.3        # fraction of max speed used by the test scripts
 
