@@ -138,5 +138,10 @@ logging:
   file: logs/robot.log   # relative to the pi/ folder
   level: INFO
 
+coverage:                # cleaning rows (robot/coverage.py; other settings use the defaults there)
+  wall_cm: 25            # end a row this far from the wall (ultrasonic), so the robot has room to
+                         # turn: at 15 cm the turn-around at the wall jammed (floor test 2026-12-11).
+                         # A cup/bottle the camera sees that close is still driven to, not turned from.
+
 sanitize:                # trace the U around the bottle (robot/sanitize.py, scripts/sanitize.py)
   wrist_roll_deg: 65     # claw roll at the low poses: wrist 25 at low_left, 155 at low_right (user, 2026-12-10)

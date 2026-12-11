@@ -62,7 +62,8 @@ def in_path(offset: float, distance_cm: float, approach_settings, max_ahead_cm: 
 @dataclass
 class CoverageSettings:
     lane_cm: float = 20.0          # how far apart the rows are (a bit less than the 22 cm robot: overlap)
-    wall_cm: float = 15.0          # end a row when the wall ahead is this close (ultrasonic)
+    wall_cm: float = 25.0          # end a row when the wall ahead is this close (ultrasonic): room to turn
+    side_wall_cm: float = 15.0     # moving over a lane: keep this far from the side wall (no turn-around there)
     max_row_cm: float = 500.0      # never drive further than this in one row
     overrun_cm: float = 20.0       # a row may be this much longer than the room measured at its start
     around_cm: float = 50.0        # going around an item: this far sideways...
@@ -117,12 +118,14 @@ class Coverage:
         """Turn to an absolute heading (degrees from the start direction)."""
         self.ex.turn(wrap(heading - self.ex.pose.heading))
 
-    def drive_until_wall(self, max_cm: float, look: bool = True) -> Tuple[float, str]:
+    def drive_until_wall(self, max_cm: float, look: bool = True,
+                         stop_cm: Optional[float] = None) -> Tuple[float, str]:
         """Drive straight until the wall ahead is wall_cm away, max_cm is reached, or
         on_row_step says stop (only when look is True; with look False only see_obstacle is
         asked). Returns (cm driven, why it stopped: "wall", "length" or on_row_step's reason,
         like "item"). A big obstacle the camera sees counts as "wall", so every caller turns
         away from it as from a wall."""
+        stop_cm = self.s.wall_cm if stop_cm is None else stop_cm   # how close a wall may get
         speed = self.ex.s.drive_cm_per_s
         limit = max_cm / speed
         start = time.monotonic()
@@ -135,8 +138,14 @@ class Coverage:
                 self.ex.pose = start_pose.moved((time.monotonic() - start) * speed)
                 self.ex._check()
                 cm, age = self.link.distance()
-                if cm is not None and 0 < cm <= self.s.wall_cm and age is not None and age < 0.3:
+                if cm is not None and 0 < cm <= stop_cm and age is not None and age < 0.3:
                     why = "wall"
+                    # Something close ahead. If it's the cup/bottle we're looking for, go to it
+                    # instead of turning away (the ultrasonic can't tell a bottle from a wall).
+                    if look and self.on_row_step is not None:
+                        reason = self.on_row_step()
+                        if reason and reason != "obstacle":
+                            why = reason
                     break
                 reason = None
                 if look and self.on_row_step is not None:
@@ -186,15 +195,15 @@ class Coverage:
         of the start direction, -1 = right), past it, and back.
         The camera is off on these moves (it would see the same item again); the ultrasonic
         still stops each one at a wall. Returns False when there's no room to get around."""
-        if self.room_toward(90 * side) < self.s.around_cm + self.s.wall_cm:
+        if self.room_toward(90 * side) < self.s.around_cm + self.s.side_wall_cm:
             return False
-        moved, _ = self.drive_until_wall(self.s.around_cm, look=False)
+        moved, _ = self.drive_until_wall(self.s.around_cm, look=False, stop_cm=self.s.side_wall_cm)
         if moved < self.s.around_cm * 0.8:
             return False
         self.face(heading)
         self.drive_until_wall(self.s.pass_cm, look=False)
         self.face(-90 * side)
-        self.drive_until_wall(moved, look=False)
+        self.drive_until_wall(moved, look=False, stop_cm=self.s.side_wall_cm)
         self.face(heading)
         return True
 
@@ -304,19 +313,19 @@ class Coverage:
             lane_heading = 90.0 * self.side
             room = self.room_toward(lane_heading)
             # A narrower last lane is fine (the rows overlap a bit more there).
-            lane = min(self.s.lane_cm, room - self.s.wall_cm)
+            lane = min(self.s.lane_cm, room - self.s.side_wall_cm)
             if lane < self.s.lane_cm * 0.4:
                 # Maybe it's only an item beside the row's end (a bottle by the wall), not
                 # the side wall: back up a bit along the row and look again, once.
                 self.face(self.row_heading + 180)
                 self.drive_until_wall(self.s.back_off_cm, look=False)
                 room = self.room_toward(lane_heading)
-                lane = min(self.s.lane_cm, room - self.s.wall_cm)
+                lane = min(self.s.lane_cm, room - self.s.side_wall_cm)
             if lane < self.s.lane_cm * 0.4:
                 self.say(f"no room for another row ({room:.0f} cm): done")
                 return "done"
             # (no camera on this short sideways hop; the ultrasonic still guards it)
-            moved, why = self.drive_until_wall(lane, look=False)
+            moved, why = self.drive_until_wall(lane, look=False, stop_cm=self.s.side_wall_cm)
             if moved < lane * 0.5:
                 self.say("lane blocked: done")
                 return "done"

@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from robot.coverage import CoverageSettings
+from robot.coverage import Coverage, CoverageSettings
 from scripts.sim_coverage import run
 from sim.robot import SimClock, SimRobot
 from sim.score import coverage_percent
@@ -26,7 +26,8 @@ def test_open_room_is_mostly_covered_without_bumping(open_run):
     result, bot, cov = open_run
     assert result == "done"
     assert bot.bumps == 0
-    assert coverage_percent(bot.room, bot.path) >= 70
+    # 77 % with rows ending 15 cm from the wall; 25 cm (room to turn) leaves a strip: ~69 %
+    assert coverage_percent(bot.room, bot.path) >= 65
 
 
 def test_light_bar_is_on_while_cleaning_and_off_at_the_end(open_run):
@@ -120,3 +121,47 @@ def test_item_at_the_right_edge_of_the_picture_is_beside_the_path():
 
 def test_item_too_far_ahead_is_not_in_the_path_yet():
     assert not in_path(wanted_offset(60, CAM), 60, CAM)
+
+
+# ------------------------------ wall distance vs. a close bottle -------------------------
+
+class _Link:
+    """Ultrasonic always reads `cm` (fresh); records moves."""
+    def __init__(self, cm):
+        self.cm = cm
+    def distance(self):
+        return self.cm, 0.05
+    def move(self, *a):
+        pass
+    def stop(self):
+        pass
+
+
+class _Ex:
+    def __init__(self, cm):
+        from robot.explore import Pose
+        self.link = _Link(cm)
+        self.pose = Pose(0, 0, 0)
+        self.s = type("S", (), {"drive_cm_per_s": 20.0, "drive_speed": 0.4})()
+        self.map = type("M", (), {"poses": []})()
+    def _check(self):
+        pass
+
+
+def test_rows_end_further_from_the_wall_by_default():
+    assert CoverageSettings().wall_cm == 25.0
+
+
+def test_something_close_ahead_is_a_wall_when_no_bottle_is_seen():
+    cov = Coverage(_Ex(20), CoverageSettings(), say=quiet, on_row_step=lambda: None)
+    assert cov.drive_until_wall(100)[1] == "wall"
+
+
+def test_a_close_bottle_is_driven_to_not_turned_from():
+    cov = Coverage(_Ex(20), CoverageSettings(), say=quiet, on_row_step=lambda: "bottle")
+    assert cov.drive_until_wall(100)[1] == "bottle"
+
+
+def test_a_close_bag_is_still_a_wall():
+    cov = Coverage(_Ex(20), CoverageSettings(), say=quiet, on_row_step=lambda: "obstacle")
+    assert cov.drive_until_wall(100)[1] == "wall"
