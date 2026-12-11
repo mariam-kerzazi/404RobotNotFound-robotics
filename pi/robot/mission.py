@@ -5,6 +5,7 @@
       -> approach (light bar stays on) -> sanitize (arm LED; light bar off, then on again)
       -> drive back to where the row was left ("return") -> explore again, same row
     Items already sanitized (or given up on) are driven around, not sanitized twice.
+    A big obstacle close ahead (a bag the ultrasonic can't hear) ends the row like a wall.
 
 It ends when the room is done, the time or row limit is reached, should_stop() is set
 (STOP), or power gets critical. A person lock (the ESP32 stops everything by itself)
@@ -26,6 +27,7 @@ from robot.approach import Approach, ApproachSettings, camera_distance, pick_ite
 from robot.coverage import Coverage, CoverageSettings, in_path, item_sideways_cm
 from robot.explore import Stop
 from robot.sanitize import Sanitizer, SanitizeSettings
+from robot.vision import ObstacleSettings, is_cup_or_bottle, obstacle_in_path
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +62,8 @@ class MissionRunner:
                  on_event: Optional[Callable[[str, object], None]] = None):
         """
         explorer:    robot.explore.Explorer (turns, distance, pose, map, safety checks)
-        look_items:  takes a picture and returns the cups/bottles the AI sees (robot.vision.Item list)
+        look_items:  takes a picture and returns the cups/bottles (and big obstacles, like a
+                     backpack) the AI sees (robot.vision.Item list)
         arm:         anything with go(angles, ms) -> bool, angles() and poses (robot.arm_control.Arm,
                      or robotd's adapter over ArmTracker)
         should_stop: returns True when the mission must stop (the STOP button). Checked about
@@ -80,6 +83,7 @@ class MissionRunner:
         self.cs = CoverageSettings.from_config(config)
         self.a = ApproachSettings.from_config(config)
         self.ss = SanitizeSettings.from_config(config)
+        self.obstacles = ObstacleSettings.from_config(config)
         self.ss.light_bar_after = self.cs.light_level      # back to cleaning light (0 = stays off)
         self.known: List[KnownItem] = []
         self.pending: Optional[Tuple[object, float, float]] = None   # (item, x, y) that paused the row
@@ -120,11 +124,26 @@ class MissionRunner:
 
     # ------------------------------------------------------------------ explore
 
+    def _obstacle(self, items) -> bool:
+        """True when a big obstacle is close ahead (the row then ends like at a wall)."""
+        big = obstacle_in_path(items, self.obstacles)
+        if big is not None:
+            self.say(f"{big.label} close ahead ({big.score:.0%} sure): treating it as a wall")
+            self._event("obstacle", {"label": big.label})
+        return big is not None
+
+    def _see_obstacle(self) -> bool:
+        """Moves that don't look for items (lane hops, going around, going back): only obstacles."""
+        return self._obstacle(self.look_items())
+
     def _row_step(self) -> Optional[str]:
-        """Called ~10 times a second on a row. "bottle" pauses the row for a new item,
-        "item" drives around a known one, None goes on."""
-        for item in self.look_items():
-            if item.score < self.ms.min_score:
+        """Called ~10 times a second on a row. "obstacle" ends the row piece like a wall,
+        "bottle" pauses the row for a new item, "item" drives around a known one, None goes on."""
+        items = self.look_items()
+        if self._obstacle(items):           # first: safety before sanitizing
+            return "obstacle"
+        for item in items:
+            if not is_cup_or_bottle(item) or item.score < self.ms.min_score:
                 continue
             cm = camera_distance(item, self.a)
             if not in_path(item.offset, cm, self.a):
@@ -243,7 +262,7 @@ class MissionRunner:
                 result = "refused"
                 return result
             self.cov = Coverage(self.ex, self.cs, say=self.say, on_row_step=self._row_step,
-                                pause_reasons=("bottle",))
+                                pause_reasons=("bottle",), see_obstacle=self._see_obstacle)
             self._set_phase("explore")
             result = self.cov.run()
             while True:

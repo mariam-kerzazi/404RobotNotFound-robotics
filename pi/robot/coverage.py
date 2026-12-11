@@ -15,6 +15,10 @@ timed driving. How it works:
 3. A cup or bottle in the path (on_row_step says "item", from the camera): it's noted in
    items (for the sanitize step), then the robot goes around it: sideways around_cm toward
    the uncleaned side, ahead pass_cm, back again, and the row goes on.
+   A big obstacle close ahead (on_row_step says "obstacle": a bag, chair, pet... from the
+   camera; robot/vision.py obstacle_in_path) is treated as a WALL: the ultrasonic can't hear
+   a cloth or plastic bag, so the camera stops the robot instead. Moves with the item camera
+   off (lane hops, going around, to the start corner) still ask see_obstacle().
 4. Stop when there's no room for another lane, after max_rows rows, or after max_minutes.
 
 The light bar (LIGHT, under the robot) is on for the whole run and always off at the end,
@@ -79,15 +83,21 @@ class Coverage:
     def __init__(self, explorer: Explorer, settings: CoverageSettings,
                  say: Callable[[str], None] = print,
                  on_row_step: Optional[Callable[[], Optional[str]]] = None,
-                 pause_reasons: Tuple[str, ...] = ()):
+                 pause_reasons: Tuple[str, ...] = (),
+                 see_obstacle: Optional[Callable[[], bool]] = None):
         self.ex = explorer           # its turn(), distance(), pose, map and safety checks
         self.link = explorer.link
         self.s = settings
         self.say = say
         # Called about 10 times a second while driving. Return None to go on, "item" when the
         # camera sees a cup or bottle in the path close ahead (the robot goes around it, and
-        # it's noted in items), or any other reason to end the whole run.
+        # it's noted in items), "obstacle" for something big close ahead (a bag: ends the row
+        # piece like a wall), or any other reason to end the whole run.
         self.on_row_step = on_row_step
+        # Called instead of on_row_step on moves that don't look for items (look=False):
+        # True = a big obstacle close ahead, stop as at a wall. Optional.
+        self.see_obstacle = see_obstacle
+        self.obstacle_stops = 0      # how often the camera stopped a move for an obstacle
         # on_row_step reasons that PAUSE the run instead of ending it (the mission runner uses
         # "bottle": go and sanitize it, then resume()). The light bar stays on, and resume()
         # carries on with the same row from wherever the robot is then.
@@ -109,8 +119,10 @@ class Coverage:
 
     def drive_until_wall(self, max_cm: float, look: bool = True) -> Tuple[float, str]:
         """Drive straight until the wall ahead is wall_cm away, max_cm is reached, or
-        on_row_step says stop (only when look is True). Returns (cm driven, why it stopped:
-        "wall", "length" or on_row_step's reason, like "item")."""
+        on_row_step says stop (only when look is True; with look False only see_obstacle is
+        asked). Returns (cm driven, why it stopped: "wall", "length" or on_row_step's reason,
+        like "item"). A big obstacle the camera sees counts as "wall", so every caller turns
+        away from it as from a wall."""
         speed = self.ex.s.drive_cm_per_s
         limit = max_cm / speed
         start = time.monotonic()
@@ -126,11 +138,20 @@ class Coverage:
                 if cm is not None and 0 < cm <= self.s.wall_cm and age is not None and age < 0.3:
                     why = "wall"
                     break
+                reason = None
                 if look and self.on_row_step is not None:
                     reason = self.on_row_step()
-                    if reason:
-                        why = reason
-                        break
+                elif not look and self.see_obstacle is not None and self.see_obstacle():
+                    reason = "obstacle"
+                if reason == "obstacle":
+                    # The ultrasonic doesn't hear it (a bag), but it's there: same as a wall.
+                    self.obstacle_stops += 1
+                    self.say("something big in the way (camera): stopping as at a wall")
+                    why = "wall"
+                    break
+                if reason:
+                    why = reason
+                    break
                 self.link.move(self.ex.s.drive_speed, 0, 0)
                 time.sleep(0.1)
         finally:

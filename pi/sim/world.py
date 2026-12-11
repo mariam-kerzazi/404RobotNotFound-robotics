@@ -1,4 +1,5 @@
-"""The simulated room: straight walls (line segments) and round items (bottles, cups).
+"""The simulated room: straight walls (line segments), round items (bottles, cups) and
+soft obstacles (a backpack or cloth bag: the ultrasonic gets no echo off it, the camera sees it).
 
 Same directions as robot/explore.py: x = forward from where the robot starts,
 y = to its LEFT, angles in degrees counter-clockwise. Distances in cm.
@@ -19,9 +20,21 @@ class Item:
 
 
 @dataclass
+class SoftObstacle:
+    """Something big and soft on the floor (a bag): the ultrasonic does NOT see it (cloth and
+    plastic swallow the echo, floor test 2026-12-10), the fake camera does, and the robot
+    bumps into it like into a wall."""
+    x: float
+    y: float
+    radius: float = 15.0       # a backpack is about 30 cm across
+    label: str = "backpack"
+
+
+@dataclass
 class Room:
     walls: List[Tuple[Point, Point]] = field(default_factory=list)
     items: List[Item] = field(default_factory=list)
+    obstacles: List[SoftObstacle] = field(default_factory=list)   # not in ray(): no echo
 
     def add_box(self, x0: float, y0: float, x1: float, y1: float) -> None:
         """Four walls around the rectangle x0..x1, y0..y1 (a room, or a box inside one)."""
@@ -52,10 +65,10 @@ class Room:
             for w0, w1 in self.walls:
                 if _segments_cross(a, b, w0, w1):
                     return True
-            for it in self.items:
+            for it in self.items + self.obstacles:
                 if _point_segment_distance((it.x, it.y), a, b) < it.radius:
                     return True
-        for it in self.items:          # an item completely under the robot
+        for it in self.items + self.obstacles:   # an item completely under the robot
             if _inside(outline, (it.x, it.y)):
                 return True
         return False

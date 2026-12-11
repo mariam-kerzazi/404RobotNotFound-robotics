@@ -44,6 +44,10 @@ class SimSettings:
     sonar_noise_cm: float = 0.0
     drift_deg_per_m: float = 0.0           # heading creep while driving straight
     seed: int = 0
+    # Fake camera, for where a soft obstacle's bottom edge shows up in the picture (made-up but
+    # plausible numbers: the real camera's height and tilt aren't measured yet).
+    camera_height_cm: float = 10.0
+    camera_half_vfov_deg: float = 15.0     # 16:9 picture with half_fov_deg 26 across
 
 
 class SimClock:
@@ -216,6 +220,37 @@ class SimRobot:
             if x1 <= 0 or x0 >= 1:
                 continue                   # outside the picture
             seen.append(SeenItem(it.label, 0.9, (max(0.0, x0), 0.3, min(1.0, x1), 0.8)))
+        seen += self._camera_obstacles(cx, cy, h, half_fov_deg, max_cm)
+        return seen
+
+    def _camera_obstacles(self, cx: float, cy: float, h: float, half_fov_deg: float,
+                          max_cm: float) -> list:
+        """Soft obstacles (bags) in view. The box spans the angles the bag covers; its bottom
+        is where the floor at the bag's near side is seen by a camera camera_height_cm up,
+        looking level: the closer, the lower in the picture (1.0 = cut off by the bottom edge)."""
+        from robot.vision import Item as SeenItem
+        seen = []
+        for ob in self.room.obstacles:
+            dx, dy = ob.x - cx, ob.y - cy
+            forward = dx * math.cos(h) + dy * math.sin(h)
+            left = -dx * math.sin(h) + dy * math.cos(h)
+            centre_cm = math.hypot(dx, dy)
+            gap = centre_cm - ob.radius               # camera to the bag's near side
+            if forward <= 0 or gap > max_cm:
+                continue
+            bearing = math.degrees(math.atan2(dy, dx))
+            if self.room.ray(cx, cy, bearing, centre_cm, hit_items=False) < gap:
+                continue                   # hidden behind a wall
+            # Angles right of straight ahead (as offset counts them): centre +- half its size.
+            angle = -math.degrees(math.atan2(left, forward))
+            half = math.degrees(math.asin(min(1.0, ob.radius / centre_cm)))
+            x0 = ((angle - half) / half_fov_deg + 1) / 2
+            x1 = ((angle + half) / half_fov_deg + 1) / 2
+            if x1 <= 0 or x0 >= 1:
+                continue                   # outside the picture
+            down_deg = math.degrees(math.atan2(self.s.camera_height_cm, max(gap, 0.1)))
+            bottom = min(1.0, 0.5 + 0.5 * down_deg / self.s.camera_half_vfov_deg)
+            seen.append(SeenItem(ob.label, 0.8, (max(0.0, x0), 0.2, min(1.0, x1), bottom)))
         return seen
 
     # ----- the simulation itself -----

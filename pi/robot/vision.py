@@ -23,6 +23,11 @@ Cups and bottles come from the same AI pass (no extra time):
     people, items = eyes.detect_all()   # items: list of Item, biggest (closest) first
     for it in items:
         print(it.label, it.offset, it.width)
+
+Big soft obstacles (bags, a chair, a pet) come from the same pass too, mixed into items with
+their own labels (vision.obstacles.labels in config.yaml). The ultrasonic can't hear a cloth
+or plastic bag, so the cleaning rows stop in front of one: see obstacle_in_path().
+Code that wants only cups and bottles checks is_cup_or_bottle(item).
 """
 import logging
 import time
@@ -33,6 +38,34 @@ log = logging.getLogger(__name__)
 
 PERSON_CLASS = 0  # "person" is class 0 in the COCO list YOLOv8 was trained on
 ITEM_CLASSES = {39: "bottle", 41: "cup"}   # their numbers in the same COCO list
+
+# Things on a floor the robot must not drive into, by their COCO name -> number. Which of
+# these the AI reports is set in config.yaml (vision.obstacles.labels).
+OBSTACLE_CLASSES = {
+    "cat": 15, "dog": 16, "backpack": 24, "handbag": 26, "suitcase": 28,
+    "chair": 56, "couch": 57, "potted plant": 58, "bed": 59,
+}
+# Default list: the soft ones the ultrasonic misses, plus chair legs and pets. Couch and bed
+# are left out: the ultrasonic hears them fine, and their wide boxes would end rows far away.
+DEFAULT_OBSTACLE_LABELS = ("backpack", "handbag", "suitcase", "chair", "potted plant", "dog", "cat")
+
+
+def is_cup_or_bottle(item) -> bool:
+    """True for the things the robot sanitizes (not obstacles)."""
+    return item.label in ITEM_CLASSES.values()
+
+
+def obstacle_classes(labels) -> dict:
+    """COCO number -> name for the obstacle names in config. Unknown names are skipped
+    (with a warning), so a typo in config.yaml can't stop the robot program."""
+    classes = {}
+    for name in labels:
+        if name in OBSTACLE_CLASSES:
+            classes[OBSTACLE_CLASSES[name]] = name
+        else:
+            log.warning("vision.obstacles.labels: unknown name %r (known: %s)",
+                        name, ", ".join(sorted(OBSTACLE_CLASSES)))
+    return classes
 
 
 # ---------------------------------------------------------------------------
@@ -57,7 +90,7 @@ class Person:
 
 @dataclass(frozen=True)
 class Item:
-    """A cup or bottle the AI found. Same fractions as Person."""
+    """A cup or bottle (or a big obstacle, like a backpack) the AI found. Same fractions as Person."""
     label: str
     score: float
     box: Tuple[float, float, float, float]   # x0, y0, x1, y1 as fractions of the picture
@@ -76,6 +109,48 @@ class Item:
     def bottom(self) -> float:
         """How far down the picture its base is (0 top .. 1 bottom). Lower = closer, on a flat floor."""
         return self.box[3]
+
+
+@dataclass
+class ObstacleSettings:
+    """When a big obstacle the AI sees counts as "in the path, close": the cleaning rows then
+    stop in front of it as if it were a wall. Distance from box WIDTH (approach.camera_distance)
+    only works for a bottle, so this uses where the box's bottom edge is instead: on a flat
+    floor, lower in the picture = closer. Stopping a bit early is fine; driving into it is not."""
+    labels: tuple = DEFAULT_OBSTACLE_LABELS
+    min_score: float = 0.4     # AI sureness needed
+    bottom: float = 0.85       # close: its bottom edge is this far down the picture or lower (0 top..1 bottom)
+    width: float = 0.7         # ...or it fills this much of the picture's width
+    middle: float = 0.6        # in the path: the box reaches into the middle 60 % of the picture
+
+    @classmethod
+    def from_config(cls, config: dict) -> "ObstacleSettings":
+        o = dict(config.get("vision", {}).get("obstacles") or {})
+        s = cls()
+        for k, v in o.items():
+            if k == "labels":
+                s.labels = tuple(v or ())
+            elif hasattr(s, k):
+                setattr(s, k, float(v))
+        return s
+
+
+def obstacle_in_path(items: Sequence["Item"], s: ObstacleSettings) -> Optional["Item"]:
+    """The first big obstacle that is close and in the robot's path, or None.
+
+    In the path: the box reaches into the middle part of the picture (the robot is about as
+    wide as what the camera sees close up, so anything in the middle band is in its way).
+    Close: its bottom edge is low in the picture, or it's very wide. Cups and bottles are
+    never obstacles here (the robot goes around them or sanitizes them)."""
+    band_left, band_right = 0.5 - s.middle / 2, 0.5 + s.middle / 2
+    for item in items:
+        if item.label not in s.labels or item.score < s.min_score:
+            continue
+        in_band = item.box[2] >= band_left and item.box[0] <= band_right
+        close = item.bottom >= s.bottom or item.width >= s.width
+        if in_band and close:
+            return item
+    return None
 
 
 @dataclass(frozen=True)
@@ -154,7 +229,7 @@ def people_from_results(results, lb: Letterbox, threshold: float) -> List[Person
 
 def items_from_results(results, lb: Letterbox, threshold: float,
                        classes=ITEM_CLASSES) -> List[Item]:
-    """Hailo YOLOv8 output -> cups and bottles, biggest (closest) first."""
+    """Hailo YOLOv8 output -> cups and bottles (or whatever classes says), biggest (closest) first."""
     items = []
     for class_id, label in classes.items():
         if len(results) <= class_id:
@@ -263,7 +338,8 @@ class UsbCamera:
 class PersonDetector:
     def __init__(self, camera: str = "picamera", usb_device: Optional[str] = None,
                  hef: str = "/usr/share/hailo-models/yolov8s_h8l.hef",
-                 threshold: float = 0.5, near_height: float = 0.6, item_threshold: float = 0.4):
+                 threshold: float = 0.5, near_height: float = 0.6, item_threshold: float = 0.4,
+                 obstacle_labels=DEFAULT_OBSTACLE_LABELS):
         if camera not in ("picamera", "usb"):
             raise ValueError(f"camera must be 'picamera' or 'usb', got {camera!r}")
         self.camera_name = camera
@@ -272,6 +348,8 @@ class PersonDetector:
         self.threshold = threshold
         self.near_height = near_height
         self.item_threshold = item_threshold
+        # The classes reported as items: cups and bottles + the big obstacles.
+        self.item_classes = {**ITEM_CLASSES, **obstacle_classes(obstacle_labels)}
         self._camera = None
         self._hailo = None
         self._size = 640
@@ -289,6 +367,7 @@ class PersonDetector:
             threshold=v.get("person_threshold", 0.5),
             near_height=v.get("near_height", 0.6),
             item_threshold=v.get("item_threshold", 0.4),
+            obstacle_labels=ObstacleSettings.from_config(config).labels,
         )
 
     def open(self) -> None:
@@ -325,7 +404,8 @@ class PersonDetector:
         return self.detect_all()[0]
 
     def detect_all(self, skip: int = 0, zoom=None) -> Tuple[List[Person], List[Item]]:
-        """Take one picture: (people, cups and bottles), each closest first.
+        """Take one picture: (people, items), each closest first. Items: cups, bottles and
+        the big obstacles in vision.obstacles.labels (check item.label).
 
         skip: throw away this many pictures first. A USB webcam keeps a few old
         pictures queued, so after the robot moves, skip=4 makes sure it's a new one.
@@ -339,14 +419,14 @@ class PersonDetector:
         start = time.monotonic()
         results, lb = self._run(frame)
         people = people_from_results(results, lb, self.threshold)
-        items = items_from_results(results, lb, self.item_threshold)
+        items = items_from_results(results, lb, self.item_threshold, self.item_classes)
         if zoom is not None:
             h, w = frame.shape[:2]
             x0, y0, x1, y1 = zoom
             part = frame[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
             zres, zlb = self._run(part)
             zoomed = [Item(i.label, i.score, crop_box_to_frame(i.box, zoom))
-                      for i in items_from_results(zres, zlb, self.item_threshold)]
+                      for i in items_from_results(zres, zlb, self.item_threshold, self.item_classes)]
             items = merge_zoomed(items, zoomed, zoom)
         self.last_inference_ms = (time.monotonic() - start) * 1000
         return people, items

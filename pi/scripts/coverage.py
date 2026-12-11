@@ -9,7 +9,7 @@ Options:        --max-rows 4      stop after this many rows (a short first test)
                 --lane-cm 20      how far apart the rows are
                 --on-item around  a cup/bottle in the path: drive around it (default), or
                           stop    end the run there (then run approach.py + sanitize.py)
-                --no-camera       rows end only at walls (no AI)
+                --no-camera       rows end only at walls (no AI; bags are NOT seen then)
                 --pir-off         testing: a person near the robot doesn't stop it (10 min)
                 --yes             don't ask "on the floor?"
 
@@ -38,6 +38,7 @@ from robot.logsetup import setup_logging
 from robot.ports import find_esp32_port
 from robot.power import PowerMonitor
 from robot.serial_link import LinkError, SerialLink
+from robot.vision import ObstacleSettings, is_cup_or_bottle, obstacle_in_path
 
 
 def main() -> int:
@@ -66,6 +67,7 @@ def main() -> int:
     if args.no_light:
         cs.light_level = 0
     a = ApproachSettings.from_config(config)
+    obstacles = ObstacleSettings.from_config(config)
 
     if not args.yes and input("Robot ON THE FLOOR, area clear, arm in park? Type y: ").strip().lower() != "y":
         return 1
@@ -88,13 +90,28 @@ def main() -> int:
         detector = PersonDetector.from_config(config)
         detector.open()
 
+    def obstacle_ahead(items) -> bool:
+        """A bag, chair, pet... close ahead? (The ultrasonic can't hear a bag.)"""
+        big = obstacle_in_path(items, obstacles)
+        if big is not None:
+            print(f"  {big.label} close ahead ({big.score:.0%}): stopping as at a wall")
+        return big is not None
+
+    def see_obstacle():
+        """Moves that don't look for items (lane hops, going around): obstacles only."""
+        if detector is None:
+            return False
+        return obstacle_ahead(detector.detect_all(skip=1)[1])
+
     def on_row_step():
-        """Called ~10 times a second on a row: is a cup/bottle in the way, close ahead?"""
+        """Called ~10 times a second on a row: a big obstacle, or a cup/bottle in the way, close ahead?"""
         if detector is None:
             return None
         _, items = detector.detect_all(skip=1)
+        if obstacle_ahead(items):
+            return "obstacle"
         for item in items:
-            if item.score < 0.4:
+            if not is_cup_or_bottle(item) or item.score < 0.4:
                 continue
             cm = camera_distance(item, a)
             if in_path(item.offset, cm, a):
@@ -118,7 +135,7 @@ def main() -> int:
                 print(f"FAIL: the arm didn't reach park ({link.lock_reason() or link.last_error})")
                 return 1
             ex = Explorer(link, es, safe_to_move=safe_to_move, imu=imu)
-            cov = Coverage(ex, cs, on_row_step=on_row_step)
+            cov = Coverage(ex, cs, on_row_step=on_row_step, see_obstacle=see_obstacle)
             print(f"Cleaning: rows {cs.lane_cm:.0f} cm apart, at most {cs.max_rows} rows / "
                   f"{cs.max_minutes:g} min. Ctrl+C stops.")
             result = cov.run()

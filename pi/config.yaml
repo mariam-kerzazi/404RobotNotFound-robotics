@@ -34,6 +34,20 @@ vision:
   # (x0, y0, x1, y1 fractions). The camera is low, so far-off floor is near the top.
   # Middle half x top half = 640x360 of the 1280x720 webcam: things look 2x bigger.
   zoom_box: [0.25, 0.0, 0.75, 0.5]
+  # Big SOFT things on the floor the ultrasonic can't hear: a cloth or plastic bag swallows the
+  # echo (floor test 2026-12-10: the robot drove into a bag). The AI reports these too, and a
+  # move stops in front of one as if it were a wall (robot/vision.py obstacle_in_path).
+  # Distance from box width only works for a bottle, so "close" = the box's bottom edge is low
+  # in the picture (on a flat floor, lower = closer) or the box is very wide.
+  obstacles:
+    # COCO names. Also known: couch, bed (left out: the ultrasonic hears them, and their wide
+    # boxes would end rows far away).
+    labels: [backpack, handbag, suitcase, chair, potted plant, dog, cat]
+    min_score: 0.4       # AI sureness needed
+    bottom: 0.85         # close: its bottom edge is this far down the picture or lower (0 top, 1 bottom).
+                         # NOT MEASURED YET: put a bag ~40 cm ahead, read its box bottom, set a bit less.
+    width: 0.7           # ...or it fills this much of the picture's width
+    middle: 0.6          # in the path: the box reaches into the middle 60 % of the picture
 
 # Pi power warnings (robot/power.py). The Pi 5 wants about 5.1 V; it flags under-voltage below ~4.63 V.
 power:
@@ -79,7 +93,15 @@ approach:                # drive up to a cup/bottle (scripts/approach.py)
   camera_creep_short_cm: -2  # up close the camera reads ~3 cm short (2026-12-10: said 17-18, really 20,
                              # and a 10 cm creep ended at 10 cm), so creep 2 cm PAST its distance
   step_cm: 20            # drive at most this far between camera looks
-  centre_band: 0.15      # how close to the picture's centre counts as "ahead" (0 = centre, 1 = edge)
+  centre_band: 0.15      # how close to the picture's centre counts as "ahead" (0 = centre, 1 = edge):
+                         # now only for trusting the camera's distance guess, not for steering
+  # Steering is by how far BESIDE the robot's middle the bottle would end up (cm), not by a band
+  # in the picture: 0.10 off was ~3.6 cm at 80 cm and the floor run 2026-12-10 ended 3-4 cm to
+  # one side. A turn smaller than min_turn_deg waits until closer (the same miss then needs a
+  # bigger turn), except on the last look before arriving. Sim: within 3 cm (tests/test_approach_sim.py).
+  miss_cm: 2.5           # turn only if the bottle would pass more than this far beside the robot's middle
+  min_turn_deg: 6        # the smallest turn the robot really does (it coasts on after the motors stop)
+  item_radius_cm: 3.5    # half the bottle's width: the ultrasonic measures to its front, the miss is to its middle
   half_fov_deg: 26       # degrees from the picture's centre to its edge (measured 2026-12-08: a 10 deg turn moved the bottle 0.39)
   # Where a bottle straight ahead of the robot's middle shows up in the picture. On 2026-12-10
   # the user raised the webcam ~17 cm, centred it and tilted it down so the floor ahead and a
