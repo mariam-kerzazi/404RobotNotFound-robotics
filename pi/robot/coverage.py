@@ -78,7 +78,8 @@ class CoverageSettings:
 class Coverage:
     def __init__(self, explorer: Explorer, settings: CoverageSettings,
                  say: Callable[[str], None] = print,
-                 on_row_step: Optional[Callable[[], Optional[str]]] = None):
+                 on_row_step: Optional[Callable[[], Optional[str]]] = None,
+                 pause_reasons: Tuple[str, ...] = ()):
         self.ex = explorer           # its turn(), distance(), pose, map and safety checks
         self.link = explorer.link
         self.s = settings
@@ -87,6 +88,15 @@ class Coverage:
         # camera sees a cup or bottle in the path close ahead (the robot goes around it, and
         # it's noted in items), or any other reason to end the whole run.
         self.on_row_step = on_row_step
+        # on_row_step reasons that PAUSE the run instead of ending it (the mission runner uses
+        # "bottle": go and sanitize it, then resume()). The light bar stays on, and resume()
+        # carries on with the same row from wherever the robot is then.
+        self.pause_reasons = pause_reasons
+        self.started = False         # side wall + back corner done; the rows have begun
+        self.side = 1                # +1: lanes move left (+y), -1: right
+        self.row_heading = 0.0
+        self.next_step = "row"       # what resume() does first: "row" or "lane"
+        self._deadline = 0.0
         self.rows_done = 0
         self.items: List[Tuple[float, float]] = []   # where items were seen (map x, y; rough)
         self.found: Optional[str] = None
@@ -104,9 +114,13 @@ class Coverage:
         speed = self.ex.s.drive_cm_per_s
         limit = max_cm / speed
         start = time.monotonic()
+        start_pose = self.ex.pose
         why = "length"
         try:
             while time.monotonic() - start < limit:
+                # Keep the pose current while driving: on_row_step places items by it, and
+                # the panel's map draws it.
+                self.ex.pose = start_pose.moved((time.monotonic() - start) * speed)
                 self.ex._check()
                 cm, age = self.link.distance()
                 if cm is not None and 0 < cm <= self.s.wall_cm and age is not None and age < 0.3:
@@ -122,7 +136,7 @@ class Coverage:
         finally:
             self.link.stop()
         driven = (time.monotonic() - start) * speed
-        self.ex.pose = self.ex.pose.moved(driven)
+        self.ex.pose = start_pose.moved(driven)
         self.ex.map.poses.append(self.ex.pose)
         return driven, why
 
@@ -197,33 +211,63 @@ class Coverage:
             log.warning("light %d failed: %s", level, e)
 
     def run(self) -> str:
-        """Clean the area. Returns "done", "time", "max_rows", "stopped" or a reason
-        on_row_step gave to end the run."""
-        deadline = time.monotonic() + self.s.max_minutes * 60
+        """Clean the area. Returns "done", "time", "max_rows", "stopped", a pause reason
+        (then call resume()) or another reason on_row_step gave to end the run."""
+        self._deadline = time.monotonic() + self.s.max_minutes * 60
+        return self._go()
+
+    def resume(self) -> str:
+        """Go on after a pause (or after "stopped" by a person lock): same row, same pattern.
+        Returns the same results as run()."""
+        return self._go()
+
+    def _go(self) -> str:
         if self.s.light_level > 0:
             self._light(self.s.light_level)
+        paused = False
         try:
-            # 1. Which side has less room? Go to that wall; lanes then move toward the other side.
-            left = self.room_toward(90)
-            right = self.room_toward(-90)
-            side = 1 if right <= left else -1        # +1: lanes move left (+y), -1: right
-            wall_heading = -90 * side
-            self.say(f"room left {left:.0f} cm, right {right:.0f} cm: starting at the "
-                     f"{'right' if side == 1 else 'left'} wall")
-            self.face(wall_heading)
-            _, why = self.drive_until_wall(self.s.max_row_cm, look=False)
-            # ...and back into the corner behind, so the rows start at the very edge.
-            if why in ("wall", "length"):
-                self.face(180)
-                _, why = self.drive_until_wall(self.s.max_row_cm, look=False)
-            if why not in ("wall", "length"):
-                self.found = why
-                return why
+            if not self.started:
+                why = self._to_start_corner()
+                if why not in ("wall", "length"):
+                    self.found = why
+                    return why
+                self.started = True
+            result = self._rows()
+            paused = result in self.pause_reasons
+            return result
+        except Stop as e:
+            self.link.stop()
+            self.say(f"STOPPED: {e}")
+            return "stopped"
+        finally:
+            self.link.stop()
+            if not paused:
+                self._light(0)
 
-            # 2. Rows, alternating 0 and 180 degrees.
-            row_heading = 0.0
-            while True:
-                driven, why = self.drive_row(row_heading, side)
+    def _to_start_corner(self) -> str:
+        """1. Which side has less room? Go to that wall; lanes then move toward the other side.
+        ...and back into the corner behind, so the rows start at the very edge."""
+        left = self.room_toward(90)
+        right = self.room_toward(-90)
+        self.side = 1 if right <= left else -1
+        wall_heading = -90 * self.side
+        self.say(f"room left {left:.0f} cm, right {right:.0f} cm: starting at the "
+                 f"{'right' if self.side == 1 else 'left'} wall")
+        self.face(wall_heading)
+        _, why = self.drive_until_wall(self.s.max_row_cm, look=False)
+        if why in ("wall", "length"):
+            self.face(180)
+            _, why = self.drive_until_wall(self.s.max_row_cm, look=False)
+        return why
+
+    def _rows(self) -> str:
+        """2. Rows, alternating 0 and 180 degrees, one lane apart."""
+        while True:
+            if self.next_step == "row":
+                driven, why = self.drive_row(self.row_heading, self.side)
+                if why in self.pause_reasons:
+                    self.found = why
+                    return why                  # this row isn't finished: resume() goes on with it
                 self.rows_done += 1
                 self.say(f"row {self.rows_done}: {driven:.0f} cm ({why}); "
                          f"at x {self.ex.pose.x:.0f}, y {self.ex.pose.y:.0f}")
@@ -232,33 +276,28 @@ class Coverage:
                     return why
                 if self.rows_done >= self.s.max_rows:
                     return "max_rows"
-                if time.monotonic() > deadline:
+                if time.monotonic() > self._deadline:
                     return "time"
-                # 3. Move over one lane, if there's room.
-                lane_heading = 90.0 * side
+                self.next_step = "lane"
+            # 3. Move over one lane, if there's room.
+            lane_heading = 90.0 * self.side
+            room = self.room_toward(lane_heading)
+            # A narrower last lane is fine (the rows overlap a bit more there).
+            lane = min(self.s.lane_cm, room - self.s.wall_cm)
+            if lane < self.s.lane_cm * 0.4:
+                # Maybe it's only an item beside the row's end (a bottle by the wall), not
+                # the side wall: back up a bit along the row and look again, once.
+                self.face(self.row_heading + 180)
+                self.drive_until_wall(self.s.back_off_cm, look=False)
                 room = self.room_toward(lane_heading)
-                # A narrower last lane is fine (the rows overlap a bit more there).
                 lane = min(self.s.lane_cm, room - self.s.wall_cm)
-                if lane < self.s.lane_cm * 0.4:
-                    # Maybe it's only an item beside the row's end (a bottle by the wall), not
-                    # the side wall: back up a bit along the row and look again, once.
-                    self.face(row_heading + 180)
-                    self.drive_until_wall(self.s.back_off_cm, look=False)
-                    room = self.room_toward(lane_heading)
-                    lane = min(self.s.lane_cm, room - self.s.wall_cm)
-                if lane < self.s.lane_cm * 0.4:
-                    self.say(f"no room for another row ({room:.0f} cm): done")
-                    return "done"
-                # (no camera on this short sideways hop; the ultrasonic still guards it)
-                moved, why = self.drive_until_wall(lane, look=False)
-                if moved < lane * 0.5:
-                    self.say("lane blocked: done")
-                    return "done"
-                row_heading = 180.0 if row_heading == 0.0 else 0.0
-        except Stop as e:
-            self.link.stop()
-            self.say(f"STOPPED: {e}")
-            return "stopped"
-        finally:
-            self.link.stop()
-            self._light(0)
+            if lane < self.s.lane_cm * 0.4:
+                self.say(f"no room for another row ({room:.0f} cm): done")
+                return "done"
+            # (no camera on this short sideways hop; the ultrasonic still guards it)
+            moved, why = self.drive_until_wall(lane, look=False)
+            if moved < lane * 0.5:
+                self.say("lane blocked: done")
+                return "done"
+            self.row_heading = 180.0 if self.row_heading == 0.0 else 0.0
+            self.next_step = "row"

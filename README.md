@@ -25,10 +25,10 @@ wheels if the Pi goes quiet for 300 ms, and turns everything off by itself when 
 | Explore with the ultrasonic sensor + map | ✅ tested on the robot |
 | Approach a bottle and stop 7 cm in front of it | ✅ tested on the robot |
 | Sanitize (the U around the bottle) | ✅ tested on the robot, also right after an approach |
-| Cleaning rows (coverage) | 🟡 tested in the simulator; floor script written |
+| Cleaning rows (coverage) | ✅ tested on the robot (3 straight rows, stops at walls) |
 | Battery % (energy counting) | 🟡 written; learns the pack's capacity from full-to-dead runs |
 | Laptop panel + robot program (`robotd.py`) | 🟡 live feed, safety, power and battery work; video and missions to come |
-| Mission runner (clean → find → approach → sanitize → clean) | 🔴 next |
+| Mission runner (clean → find → approach → sanitize → clean) | 🟡 works in the simulator; floor test next, then inside robotd |
 
 ## Layout
 
@@ -56,6 +56,7 @@ pi/                         Raspberry Pi code
     approach.py               drive up to a cup or bottle and stop where the arm can reach it
     arm_control.py, arm_poses.py   arm joints and saved poses
     sanitize.py               the U around the bottle with the arm LED on
+    mission.py                the whole job: rows, then approach + sanitize each new item, then back to the row
     power.py, battery.py      Pi power warnings, power.csv, battery % by energy counting
     service/                  robotd's live state, history and web server (real and fake robot)
   scripts/                    programs to run on the robot (hardware tests first, then features)
@@ -177,6 +178,7 @@ Run from the `pi/` folder on the Pi. Only one program can use the ESP32 at a tim
 | `python3 scripts/coverage.py --max-rows 3` | cleaning rows with the light bar on; `--on-item stop` ends at a bottle |
 | `python3 scripts/approach.py --item bottle` | drive up to a bottle and stop about 7 cm in front of it |
 | `python3 scripts/sanitize.py` | the U around the bottle (`--sim` runs it on the laptop) |
+| `python3 scripts/mission.py --max-rows 3` | the whole mission (`--sim` runs it on the laptop) |
 | `python3 scripts/battery.py status` | battery %; run `full` after putting in a charged pack, `died` after the Pi ran out |
 | `python3 scripts/sim_coverage.py`, `sim_explore.py` | the same driving rules in the simulator, on the laptop |
 

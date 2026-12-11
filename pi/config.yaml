@@ -94,6 +94,7 @@ approach:                # drive up to a cup/bottle (scripts/approach.py)
   # 100 cm, robot not moving) and fit these four numbers again.
   camera_right_cm: 2.2   # fitted sideways shift of the camera's view from the robot's centre line
   camera_yaw_deg: -2.1   # fitted turn of the camera: negative = turned right
+  camera_ahead_cm: 15    # webcam ahead of the robot's turning centre (about half the 30 cm length; measure it)
   width_k: 8.26          # camera distance guess: cm = width_k / width + width_c (fitted to the bottle above)
   width_c: -21.3
   disagree_cm: 15        # ultrasonic this much further than the camera's guess = it missed the bottle

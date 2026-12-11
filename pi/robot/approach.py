@@ -30,6 +30,10 @@ class ApproachSettings:
     max_steps: int = 20            # give up after this many looks
     camera_right_cm: float = 8.0   # the webcam sits this far right of the robot's centre line
     camera_yaw_deg: float = 0.0    # the webcam is turned this far (negative = to the right)
+    camera_ahead_cm: float = 0.0   # the webcam is this far ahead of the point the robot turns about.
+                                   # Close up, a turn then moves the item across the picture MORE than
+                                   # the turn (at 39 cm, 40 % more): turns aimed by the camera's angle
+                                   # overshoot and swing left-right (sim + floor 2026-12-10).
     width_k: float = 8.07          # camera distance guess: cm = width_k / width + width_c
     width_c: float = -16.3         #   (fitted to a water bottle on 2026-12-08: 7 % wide = ~99 cm)
     disagree_cm: float = 15.0      # ultrasonic this much further than the camera's guess = it missed
@@ -164,6 +168,18 @@ def wanted_offset(distance_cm: float, s: ApproachSettings) -> float:
     return max(-1.0, min(1.0, -deg / s.half_fov_deg))
 
 
+def robot_turn_deg(error: float, distance_cm: float, s: ApproachSettings) -> float:
+    """How far to turn the ROBOT (CCW +) so its centre points at the item, from the item's
+    offset error in the picture. The camera's own angle to it is -error * half_fov_deg; the
+    robot turns about a point camera_ahead_cm behind the camera, so it needs a bit less."""
+    cam_deg = -error * s.half_fov_deg
+    if s.camera_ahead_cm <= 0:
+        return cam_deg
+    d = max(distance_cm, 1.0)
+    sideways = d * math.tan(math.radians(cam_deg))
+    return math.degrees(math.atan2(sideways, d + s.camera_ahead_cm))
+
+
 def plan(item, distance_cm: Optional[float], s: ApproachSettings) -> Tuple[str, float]:
     """What to do next: ("lost", 0), ("arrived", 0), ("turn", deg CCW+), or ("drive", cm).
 
@@ -180,7 +196,7 @@ def plan(item, distance_cm: Optional[float], s: ApproachSettings) -> Tuple[str, 
             # Only the camera says "close", and the item is off to the side of the picture,
             # where the wide lens stretches it: it looks wider = closer than it is (floor run
             # 2026-12-09: "18 cm" at offset -0.58, really 28 cm). Turn to it and look again.
-            return "turn", round(-error * s.half_fov_deg, 1)
+            return "turn", round(robot_turn_deg(error, dist, s), 1)
     if dist < s.close_cm and ultrasonic_sees_it(item, distance_cm, s):
         # Close up the camera (8 cm off to the side) sees the item near the picture's edge, so
         # its offset is poor. But the ultrasonic points along the robot's centre and reads the
@@ -193,7 +209,7 @@ def plan(item, distance_cm: Optional[float], s: ApproachSettings) -> Tuple[str, 
     error = item.offset - wanted_offset(dist, s)
     if abs(error) > s.centre_band:
         # too far right in the picture = turn right = negative (clockwise)
-        return "turn", round(-error * s.half_fov_deg, 1)
+        return "turn", round(robot_turn_deg(error, dist, s), 1)
     return "drive", round(min(s.step_cm, dist - s.target_cm), 1)
 
 
@@ -249,9 +265,16 @@ class Approach:
         It should be ~0: anything else means the wheels pull the robot round."""
         imu = getattr(self.ex, "imu", None)
         yaw0 = self._yaw(imu)
-        self._drive(cm)
+        driven = self._drive(cm)
         yaw1 = self._yaw(imu)
-        return None if yaw0 is None or yaw1 is None else round(wrap(yaw1 - yaw0), 1)
+        turned = None if yaw0 is None or yaw1 is None else round(wrap(yaw1 - yaw0), 1)
+        # Keep the map's idea of where the robot is up to date (the mission drives back to
+        # the row by it, and the panel draws it).
+        pose = getattr(self.ex, "pose", None)
+        if pose is not None:
+            self.ex.pose = pose.moved(driven).turned(turned or 0.0)
+            self.ex.map.poses.append(self.ex.pose)
+        return turned
 
     @staticmethod
     def _yaw(imu) -> Optional[float]:
@@ -262,7 +285,8 @@ class Approach:
         except IMUError:
             return None
 
-    def _drive(self, cm: float) -> None:
+    def _drive(self, cm: float) -> float:
+        """Drive forward (timed). Returns about how far it went (cm)."""
         limit = cm / self.s.drive_cm_per_s
         start = time.monotonic()
         try:
@@ -275,6 +299,7 @@ class Approach:
                 time.sleep(0.1)
         finally:
             self.link.stop()
+        return min(cm, (time.monotonic() - start) * self.s.drive_cm_per_s)
 
     def run(self) -> str:
         """Returns why it ended: arrived, lost, stuck, too_many_steps, or stopped (safety)."""
@@ -325,6 +350,17 @@ class Approach:
                 if action == "turn":
                     turns.append(1 if amount > 0 else -1)
                     if swinging(turns):
+                        # Small turns overshoot (the robot can't turn less than ~6 deg). If the
+                        # item is nearly straight ahead anyway, stop turning and drive on.
+                        d = best_distance(item, dist, self.s)
+                        error = item.offset - wanted_offset(d, self.s)
+                        step_cm = min(self.s.step_cm, d - self.s.target_cm)
+                        if abs(error) <= 2 * self.s.centre_band and step_cm >= 1:
+                            self.say(f"         swinging, but nearly straight ahead: driving {step_cm:.0f} cm")
+                            turns = []
+                            self.drive(step_cm)
+                            time.sleep(0.5)
+                            continue
                         self.say("turning back and forth without getting closer -> stopping")
                         return "stuck"
                     self.ex.turn(amount)

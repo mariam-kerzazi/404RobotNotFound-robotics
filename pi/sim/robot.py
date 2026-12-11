@@ -185,6 +185,39 @@ class SimRobot:
                 return True
         return False
 
+    def camera_items(self, half_fov_deg: float = 26.0, width_k: float = 8.26, width_c: float = -21.3,
+                     max_cm: float = 200.0, min_gap_cm: float = 12.0) -> list:
+        """Fake camera + AI: the cups/bottles in view, as boxes like robot.vision.Item.
+        The camera sits in the middle of the robot's front, looking straight ahead (so use
+        camera_right_cm 0 and camera_yaw_deg 0 with it). Box width follows the same rule the
+        real code reads distance with: width = width_k / (gap - width_c). Closer than
+        min_gap_cm only the cap shows, and the real AI doesn't find it: neither does this."""
+        from robot.vision import Item as SeenItem
+        p = self.pose
+        h = math.radians(p.heading)
+        cx = p.x + self.s.length_cm / 2 * math.cos(h)
+        cy = p.y + self.s.length_cm / 2 * math.sin(h)
+        seen = []
+        for it in self.room.items:
+            dx, dy = it.x - cx, it.y - cy
+            forward = dx * math.cos(h) + dy * math.sin(h)
+            left = -dx * math.sin(h) + dy * math.cos(h)
+            gap = forward - it.radius
+            if gap < min_gap_cm or gap > max_cm:
+                continue
+            # hidden behind a wall?
+            bearing = math.degrees(math.atan2(dy, dx))
+            if self.room.ray(cx, cy, bearing, math.hypot(dx, dy), hit_items=False) < math.hypot(dx, dy) - it.radius:
+                continue
+            offset = -math.degrees(math.atan2(left, forward)) / half_fov_deg
+            width = width_k / max(gap - width_c, 1.0)
+            centre = (offset + 1) / 2
+            x0, x1 = centre - width / 2, centre + width / 2
+            if x1 <= 0 or x0 >= 1:
+                continue                   # outside the picture
+            seen.append(SeenItem(it.label, 0.9, (max(0.0, x0), 0.3, min(1.0, x1), 0.8)))
+        return seen
+
     # ----- the simulation itself -----
 
     def outline(self, pose: Optional[TruePose] = None) -> List[Tuple[float, float]]:
