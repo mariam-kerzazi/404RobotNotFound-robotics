@@ -42,8 +42,8 @@ vision:
   obstacles:
     # COCO names. Also known: couch, bed (left out: the ultrasonic hears them, and their wide
     # boxes would end rows far away).
-    labels: [backpack, handbag, suitcase, chair, potted plant, dog, cat]
-    min_score: 0.4       # AI sureness needed
+    labels: [backpack, handbag, suitcase, chair, potted plant]   # dog, cat dropped: false "cat" at 41 % ended rows (2026-12-11)
+    min_score: 0.6       # AI sureness needed (0.4 let a made-up "cat" end rows, floor test 2026-12-11)
     bottom: 0.85         # close: its bottom edge is this far down the picture or lower (0 top, 1 bottom).
                          # NOT MEASURED YET: put a bag ~40 cm ahead, read its box bottom, set a bit less.
     width: 0.7           # ...or it fills this much of the picture's width

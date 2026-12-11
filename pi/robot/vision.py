@@ -47,7 +47,7 @@ OBSTACLE_CLASSES = {
 }
 # Default list: the soft ones the ultrasonic misses, plus chair legs and pets. Couch and bed
 # are left out: the ultrasonic hears them fine, and their wide boxes would end rows far away.
-DEFAULT_OBSTACLE_LABELS = ("backpack", "handbag", "suitcase", "chair", "potted plant", "dog", "cat")
+DEFAULT_OBSTACLE_LABELS = ("backpack", "handbag", "suitcase", "chair", "potted plant")
 
 
 def is_cup_or_bottle(item) -> bool:
@@ -118,7 +118,7 @@ class ObstacleSettings:
     only works for a bottle, so this uses where the box's bottom edge is instead: on a flat
     floor, lower in the picture = closer. Stopping a bit early is fine; driving into it is not."""
     labels: tuple = DEFAULT_OBSTACLE_LABELS
-    min_score: float = 0.4     # AI sureness needed
+    min_score: float = 0.6     # AI sureness needed
     bottom: float = 0.85       # close: its bottom edge is this far down the picture or lower (0 top..1 bottom)
     width: float = 0.7         # ...or it fills this much of the picture's width
     middle: float = 0.6        # in the path: the box reaches into the middle 60 % of the picture

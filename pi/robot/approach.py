@@ -373,6 +373,7 @@ class Approach:
         turns = []    # turn directions since the last drive, to spot left-right-left swinging
         creeps = 0    # steps driven blind toward an item lost far away
         miss_before = 0.0  # how far to the side the item was (cm) at the look before the last turn
+        last_turn = 0.0    # degrees of the turn just made (0 after a drive or a turn back)
         try:
             for step in range(1, self.s.max_steps + 1):
                 item = self.look()
@@ -391,6 +392,17 @@ class Approach:
                     self.say(f"step {step}: out of the picture at ~{last[1]:.0f} cm -> finishing by ultrasonic")
                     self.drive(max(0.0, last[1] - self.s.target_cm))
                     return "arrived"
+                if action == "lost" and last_turn:
+                    # Floor test 2026-12-11: a bottle at the picture's edge was gone after a
+                    # 12 deg turn toward it (the turn overshot it out of view). Turn back half
+                    # way and look again, once, before giving up.
+                    back = -last_turn / 2
+                    self.say(f"step {step}: lost right after turning {last_turn:+.0f} deg"
+                             f" -> turning back {back:+.0f} deg to look again")
+                    self.ex.turn(back)
+                    last_turn = 0.0
+                    time.sleep(0.5)
+                    continue
                 if action == "lost" and last and last[1] > self.s.far_cm and creeps < self.s.max_creeps:
                     # Far away the AI misses a small bottle now and then. It was last seen
                     # straight-ish ahead: drive one step closer (it looks bigger) and look again.
@@ -441,8 +453,10 @@ class Approach:
                         return "stuck"
                     miss_before = miss
                     self.ex.turn(amount)
+                    last_turn = amount
                 else:
                     turns = []
+                    last_turn = 0.0
                     turned = self.drive(amount)
                     # Sim: a drive from 31 cm ended 11 cm away, too close for the camera to
                     # see the bottle, and "31 cm" was too far for the close-up rule: lost.

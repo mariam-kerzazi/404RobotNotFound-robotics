@@ -487,3 +487,27 @@ def test_swinging_drives_on_from_the_better_side(monkeypatch, start_angle):
     assert any("swinging" in m for m in said)
     assert w.angle == pytest.approx(-4.0)
     assert w.dist <= 16
+
+
+def test_lost_right_after_a_turn_turns_back_and_finds_it(monkeypatch):
+    """Floor test 2026-12-11: a bottle at the picture's edge vanished after the turn toward it.
+    Here the first turn overshoots it out of view; turning back half way finds it again."""
+    monkeypatch.setattr("robot.explore.time.sleep", lambda s: None)
+    monkeypatch.setattr("robot.approach.time.sleep", lambda s: None)
+    w = World(dist=60, angle=-30)                       # near the right edge of the picture
+    real_look = w.look
+    overshoot = {"done": False}
+
+    def look():
+        # The first turn swings past the bottle: it ends up beyond the LEFT edge until turned back.
+        if not overshoot["done"] and w.yaw_now < -20:
+            overshoot["done"] = True
+            w.angle += 45
+        return real_look()
+
+    a = make(w)
+    a.look = look
+    said = []
+    a.say = said.append
+    assert a.run() == "arrived"
+    assert any("turning back" in m for m in said)
