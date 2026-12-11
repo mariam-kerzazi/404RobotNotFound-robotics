@@ -1,7 +1,9 @@
 # Robot monitor: spec
 
-**Status:** spec written 2026-12-08 after the interview. Steps 1–3 built and stand-tested; battery %
-in the power card; 3D arm rig built (waits for the calibration). Next: step 4 (camera + AI).
+**Status (2026-12-11):** steps 1–3 built and stand-tested; battery % in the power card; 3D arm
+rig built (waits for the calibration). Steps 4–6 built: camera feed and mission runner by the
+robot session, wired into robotd by the Interviewer (unit-tested with fakes, **not yet run on the
+real robot**); start at boot installed on the Pi. Next: stand test of steps 4–5, then a floor test.
 **Commit hashes** in this file, e.g. "(abc3e4a)", are from before the branch was squashed into
 b7e9a4f on 2026-12-10: they no longer exist on the remote, and only mark when a piece landed.
 **Owners:** Interviewer agent builds the backend and the panel. Design agent reviews the look
@@ -133,7 +135,9 @@ idle ──start──► explore ──item seen──► approach ──arrive
   interruptions, min_volts, the map (path + obstacles).
 - `events.jsonl`: `{t, robot, kind, detail}`. Kinds: `boot`, `mission_start`, `phase`,
   `phase_skipped`, `mission_end`, `person_seen`, `lock`, `unlock`, `pir_off`, `pir_on`,
-  `item_found`, `power_level`, `link_lost`, `link_back`, `error`.
+  `item_found`, `power_level`, `link_lost`, `link_back`, `error`; real missions add
+  `item_approached`, `item_sanitized`, `item_given_up`, `mission_paused`, `mission_resumed`,
+  `mission_stop`, `mission_error`.
 - Each file rolls over at about 1 MB (keep 3 old files).
 
 ## 5. HTTP API on the robot (port 8080)
@@ -307,6 +311,11 @@ Rules:
    Decide whether the feed uses `detect_all(zoom=config vision.zoom_box)` (9dc84d2): a bottle at
    ~2.45 m went from 0/10 to 10/10 sightings, but each look takes 36 ms instead of 17, so the AI
    fps halves. Measure both before choosing; people detection (safety) must keep its rate.
+   **Built:** `robot/service/camera_feed.py` (robot session; on the Pi: AI 14.9 fps, 640×360 JPEG
+   ~29 KB; zoom off by default, `vision.feed_zoom: true` turns it on). robotd's RealRobot owns one
+   CameraFeed: video, vision messages, the `vision` section (+ `camera_error`), "run detection",
+   and the mission's `look_items`. If the camera won't start, everything else keeps working and a
+   mission is refused. `robotd.py --no-camera` leaves the webcam free for scripts.
 5. `MissionRunner` + history files. Floor test. **Split (2026-12-11, user asked the robot session
    to build the runner):** the robot session writes `robot/mission.py`
    `MissionRunner(explorer, link, look, arm, config, say, should_stop, on_event)`: coverage rows →
@@ -321,8 +330,18 @@ Rules:
    ~40 cm (noted in `cov.items`, driven around), another string to end the run with that reason
    (e.g. `"sanitize"` → approach), or None. `run()` returns `done`, `time`, `max_rows`, `stopped`
    or that reason. Optional `coverage:` section in config.yaml.
-6. systemd unit `pi/systemd/robot.service` + README install steps (a person runs `sudo` once).
-   Retire the separate power-logger plan.
+   **Built:** `robot/mission.py` (robot session). robotd side: `robot/service/real_mission.py`
+   (MissionJob thread, TrackedArm over ArmTracker, LightsLink, Serialized IMU, map path). Start
+   is refused while locked, without the ESP32, IMU heading or camera, or on critical power. STOP
+   / End mission set the stop flag (drive loops check it ~10×/s) and send STOP + lights off at
+   once. "return" shows as explore in the feed. A mission record (items, map) is written at the
+   end. Floor test still to do.
+6. **Built (robot session):** `pi/systemd/robot.service` is a systemd *user* unit
+   (`pi/scripts/install_service.sh`, no sudo; README "Start at boot"). robotd now normally runs on
+   the Pi: scripts need `systemctl --user stop robot` first; deploy with
+   `git pull && systemctl --user restart robot`. The user still runs
+   `sudo loginctl enable-linger pi` once for boot-time start without a login. The power-logger
+   plan is covered: robotd's PowerMonitor writes power.csv and counts battery %.
 
 ## 9. How to check it works
 

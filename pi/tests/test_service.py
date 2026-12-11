@@ -365,7 +365,7 @@ def test_real_robot_fills_the_feed(real_robot):
     assert msg["power"]["level"] == "ok" and msg["power"]["volts"] == 5.1
     assert msg["power"]["cpu_temp_c"] == 55.0 and msg["power"]["throttled_flags"] == []
     assert msg["mission"]["state"] == "idle"
-    assert [p["built"] for p in msg["mission"]["phases"]] == [False, False, False]
+    assert [p["built"] for p in msg["mission"]["phases"]] == [True, True, True]
     assert msg["vision"]["ai_fps"] is None       # the camera comes in step 4
     assert wait_for(lambda: robot.hub.snapshot()["link"]["ping_ms"] is not None)
 
@@ -391,14 +391,19 @@ def test_real_robot_pir_off_and_on(real_robot):
     assert kinds[-2:] == ["pir_off", "pir_on"]
 
 
-def test_real_robot_not_built_yet_commands_say_so(real_robot):
+def test_real_robot_without_a_camera_says_so(real_robot):
     robot, _, _ = real_robot
-    for cmd in (robot.mission_start, robot.detect):
-        with pytest.raises(CommandError) as e:
-            cmd()
-        assert e.value.status == 501
+    assert wait_for(lambda: robot.hub.snapshot()["sensors"]["imu"] is True)   # so the camera is what's missing
+    with pytest.raises(CommandError) as e:
+        robot.detect()
+    assert e.value.status == 503
+    with pytest.raises(CommandError) as e:
+        robot.mission_start()                      # the mission needs the camera
+    assert e.value.status == 409 and "camera" in e.value.message
     with pytest.raises(CommandError):
         robot.mission_stop()
+    assert robot.video_frames(threading.Event()) is None
+    assert robot.hub.snapshot()["vision"]["camera_error"]
 
 
 def test_real_robot_person_lock_makes_events(real_robot):
@@ -585,5 +590,179 @@ def test_real_robot_reports_the_battery():
         assert (p["battery_wh_used"], p["battery_capacity_wh"], p["battery_runs"]) == (5.3, 14.1, 2)
         assert p["pi_watts"] == 6.12 and p["battery_minutes_left"] == 48
         assert p["volts"] == 5.1                       # the battery keys add to the power section
+    finally:
+        robot.close()
+
+
+# ---------------------------------------------------------------------- real missions (step 5)
+
+class FakeCamera:
+    """Stands in for robot.service.camera_feed.CameraFeed."""
+
+    def __init__(self, on_vision):
+        from robot.vision import Item, Person
+        self.on_vision = on_vision
+        self.running = False
+        self.error = None
+        self.people = [Person(0.9, (0.1, 0.1, 0.3, 0.9))]
+        self.items = [Item("bottle", 0.71, (0.5, 0.5, 0.55, 0.7))]
+
+    def start(self):
+        self.running = True
+
+    def stop(self):
+        self.running = False
+
+    def status(self):
+        return {"ai_fps": 14.9, "video_fps": None, "people_now": len(self.people),
+                "items_now": len(self.items), "camera_error": self.error}
+
+    def look_items(self, timeout_s=2.0):
+        return []
+
+    def latest(self):
+        return self.people, self.items, time.time()
+
+    def frames(self, closing):
+        return iter([b"jpeg"])
+
+
+class ScriptedRunner:
+    """Stands in for robot.mission.MissionRunner: plays events, uses the arm and lights like
+    the real one, then waits for STOP (or returns at once with `result`)."""
+    result = None
+    started = threading.Event()
+
+    def __init__(self, explorer, look_items, arm, config, say=print, should_stop=None, on_event=None):
+        self.ex, self.look_items, self.arm = explorer, look_items, arm
+        self.should_stop, self.on_event = should_stop, on_event
+        self.known = []
+
+    def run(self):
+        from robot.explore import Pose
+        assert self.look_items() == []              # CameraFeed.look_items
+        assert self.arm.go(self.arm.poses["park"])
+        self.ex.link.light(200)
+        self.on_event("phase", "explore")
+        self.ex.pose = Pose(30.0, 0.0, 0.0)
+        self.ex.map.poses.append(self.ex.pose)
+        self.on_event("item_found", {"label": "bottle", "x": 60, "y": 5})
+        self.on_event("phase", "approach")
+        self.on_event("item_approached", {"label": "bottle", "x": 58, "y": 4})
+        self.on_event("phase", "sanitize")
+        self.on_event("item_sanitized", {"label": "bottle", "x": 57, "y": 4})
+        self.on_event("phase", "return")
+        self.on_event("paused", "person")
+        self.on_event("resumed", "")
+        type(self).started.set()
+        if self.result is not None:
+            return self.result
+        while not self.should_stop():
+            time.sleep(0.02)
+        return "stopped"
+
+
+def make_mission_robot(result=None, make_camera=FakeCamera):
+    ScriptedRunner.result = result
+    ScriptedRunner.started = threading.Event()
+    robot, esp, reading = make_real(imu=FakeImu())
+    robot._make_camera = make_camera
+    robot._runner_class = ScriptedRunner
+    robot.start()
+    assert wait_for(lambda: robot.hub.snapshot()["safety"]["locked"] is False)
+    return robot, esp
+
+
+def test_real_mission_runs_feeds_and_stops():
+    robot, esp = make_mission_robot()
+    try:
+        assert all(p["built"] for p in robot.hub.snapshot()["mission"]["phases"])
+        assert "mission" in robot.mission_start()
+        with pytest.raises(CommandError) as e:
+            robot.mission_start()                  # one at a time
+        assert e.value.status == 409
+        assert ScriptedRunner.started.wait(3)
+        m = robot.hub.snapshot()["mission"]
+        assert m["state"] == "running" and m["phase"] == "explore"      # "return" shows as explore
+        assert (m["items_found"], m["items_approached"], m["items_sanitized"], m["interruptions"]) == (1, 1, 1, 1)
+        assert robot.lights["strip"] == 200 and esp.light_level == 200   # LightsLink noted it
+        assert robot.arm.feed()["pose"] == "park"                        # the arm went through ArmTracker
+        mp = robot.map_json()
+        assert mp["path"][-1][:2] == [30.0, 0.0] and mp["pose"]["x_cm"] == 30.0
+
+        robot.mission_stop()
+        assert wait_for(lambda: robot.hub.snapshot()["mission"]["state"] == "ended")
+        m = robot.hub.snapshot()["mission"]
+        assert m["end_reason"] == "stopped" and m["phase"] is None and esp.light_level == 0
+        rec = robot.history.missions()[-1]
+        assert rec["end_reason"] == "stopped" and rec["items_sanitized"] == 1
+        assert rec["map"]["path"][-1][:2] == [30.0, 0.0]
+        kinds = [e["kind"] for e in robot.history.events()]
+        for k in ("mission_start", "item_found", "item_sanitized", "mission_paused", "mission_resumed",
+                  "mission_stop", "stop", "mission_end"):
+            assert k in kinds
+        assert robot.map_json()["pose"] is None                          # kept, but no robot marker
+    finally:
+        robot.close()
+
+
+def test_real_mission_ends_by_itself():
+    robot, _ = make_mission_robot(result="done")
+    try:
+        robot.mission_start()
+        assert wait_for(lambda: robot.hub.snapshot()["mission"]["state"] == "ended")
+        assert robot.hub.snapshot()["mission"]["end_reason"] == "done"
+        robot.mission_start()                      # a new one can start after the end
+        assert wait_for(lambda: robot.hub.snapshot()["mission"]["state"] == "ended")
+    finally:
+        robot.close()
+    assert robot.camera.running is False           # close() stops the camera feed
+
+
+def test_real_mission_refused_when_unsafe():
+    robot, esp = make_mission_robot()
+    try:
+        esp.see_person()
+        assert wait_for(lambda: robot.hub.snapshot()["safety"]["lock_reason"] == "person")
+        with pytest.raises(CommandError) as e:
+            robot.mission_start()
+        assert e.value.status == 409 and "locked" in e.value.message
+        esp.clear()
+        assert wait_for(lambda: robot.hub.snapshot()["safety"]["locked"] is False)
+        robot.imu.broken = True
+        assert wait_for(lambda: robot.hub.snapshot()["sensors"]["imu"] is False)
+        with pytest.raises(CommandError) as e:
+            robot.mission_start()
+        assert "IMU" in e.value.message
+    finally:
+        robot.close()
+
+
+def test_real_camera_feeds_vision_video_and_detect():
+    robot, _ = make_mission_robot()
+    try:
+        assert wait_for(lambda: robot.hub.snapshot()["vision"]["ai_fps"] == 14.9)
+        assert robot.hub.snapshot()["vision"]["camera_error"] is None
+        assert list(robot.video_frames(threading.Event())) == [b"jpeg"]
+        out = robot.detect()
+        assert out["people"] == 1 and out["items"] == 1 and "bottle 0.71" in out["detail"]
+        assert robot.history.events()[-1]["kind"] == "detect"
+        robot.camera.error = "no picture"          # camera trouble: no new mission
+        with pytest.raises(CommandError) as e:
+            robot.mission_start()
+        assert e.value.status == 409 and "no picture" in e.value.message
+    finally:
+        robot.close()
+
+
+def test_real_camera_that_wont_start_leaves_the_rest_working():
+    def broken(on_vision):
+        raise RuntimeError("no AI HAT")
+    robot, _ = make_mission_robot(make_camera=broken)
+    try:
+        assert robot.camera is None
+        assert "no AI HAT" in robot.hub.snapshot()["vision"]["camera_error"]
+        assert robot.hub.snapshot()["link"]["esp32"] is True
+        assert any(e["kind"] == "error" and "AI HAT" in e["detail"] for e in robot.history.events())
     finally:
         robot.close()

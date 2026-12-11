@@ -20,6 +20,9 @@ EVENT_KINDS = {
     "boot", "mission_start", "phase", "phase_skipped", "mission_end", "person_seen",
     "lock", "unlock", "pir_off", "pir_on", "item_found", "power_level",
     "link_lost", "link_back", "detect", "stop", "error",
+    # missions on the real robot (robot/service/real_mission.py)
+    "item_approached", "item_sanitized", "item_given_up", "mission_paused", "mission_resumed",
+    "mission_stop", "mission_error",
 }
 
 

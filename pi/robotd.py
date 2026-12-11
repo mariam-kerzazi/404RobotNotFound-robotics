@@ -4,14 +4,17 @@
 Plan: .plans/robot-monitor-spec.md. Built one step at a time:
   step 1:    fake mode, for building the panel on the laptop
   step 3:    the real robot: ESP32 link, power, IMU, and the STOP / PIR-off commands
-  steps 4-6: camera + AI, missions, systemd
+  step 4:    camera + AI (video, boxes, "run detection"): robot/service/camera_feed.py
+  step 5:    cleaning missions ("Start cleaning"): robot/mission.py in its own thread
+  step 6:    systemd (not yet)
 
     python robotd.py                        # on the Pi (it owns the ESP32's serial port)
     python robotd.py --fake                 # on the laptop: http://127.0.0.1:8080/state
     python robotd.py --make-token           # make the token that commands need
 
-Only one program can use the ESP32's serial port: stop robotd.py before running a test
-script or main.py, and the other way round.
+Only one program can use the ESP32's serial port, and only one the webcam: stop robotd.py
+before running a test script or main.py, and the other way round (--no-camera leaves the
+webcam free but keeps the serial port).
 
 Then start the panel with:  python panel/panel.py --fake
 """
@@ -56,14 +59,17 @@ def make_token(robot: str) -> int:
     return 0
 
 
-def make_real_robot(config: dict, name: str, history_dir: Path):
+def make_real_robot(config: dict, name: str, history_dir: Path, camera: bool = True):
     from robot.imu import find_imu
     from robot.ports import find_esp32_port
     from robot.service.real import RealRobot, git_version
 
+    from robot.service.camera_feed import CameraFeed
+
     config["serial"]["port"] = find_esp32_port(config["serial"]["port"])
+    make_camera = (lambda on_vision: CameraFeed.from_config(config, on_vision=on_vision, robot_name=name))
     return RealRobot(config, name, history_dir, find_imu=lambda: find_imu(config),
-                     version=git_version(PI_DIR.parent))
+                     version=git_version(PI_DIR.parent), make_camera=make_camera if camera else None)
 
 
 def main(argv=None) -> int:
@@ -77,6 +83,8 @@ def main(argv=None) -> int:
     parser.add_argument("--make-token", action="store_true", help="make the token commands need, then quit")
     parser.add_argument("--no-person", action="store_true", help="--fake: nobody walks by")
     parser.add_argument("--still", action="store_true", help="--fake: the camera scene never moves")
+    parser.add_argument("--no-camera", action="store_true",
+                        help="real robot: leave the webcam free (for scripts like approach.py)")
     args = parser.parse_args(argv)
 
     if args.make_token:
@@ -97,7 +105,7 @@ def main(argv=None) -> int:
         host = args.host or "127.0.0.1"
         what = "Fake robot"
     else:
-        robot = make_real_robot(config, args.name, PI_DIR / mon.get("history_dir", "logs"))
+        robot = make_real_robot(config, args.name, PI_DIR / mon.get("history_dir", "logs"), camera=not args.no_camera)
         host = args.host or mon.get("host", "0.0.0.0")
         what = "Robot"
     token = read_token()

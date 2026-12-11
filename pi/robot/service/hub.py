@@ -22,7 +22,7 @@ TEMPLATE: Dict[str, dict] = {
     "link": {"esp32": None, "ping_ms": None, "esp32_version": None},
     "mission": {"state": "idle", "phase": None, "phases": [], "started_t": None,
                 "elapsed_s": None, "paused": False, "pause_reason": None,
-                "items_found": 0, "items_approached": 0, "interruptions": 0,
+                "items_found": 0, "items_approached": 0, "items_sanitized": 0, "interruptions": 0,
                 "end_reason": None},
     "safety": {"pir": None, "locked": None, "lock_reason": None,
                "pir_lock_on": None, "pir_off_left_s": None},
@@ -35,7 +35,8 @@ TEMPLATE: Dict[str, dict] = {
               "battery_pct": None, "battery_wh_used": None, "battery_capacity_wh": None,
               "battery_runs": None, "pi_watts": None, "battery_minutes_left": None},
     "sensors": {"distance_cm": None, "heading_deg": None, "imu": None},
-    "vision": {"ai_fps": None, "video_fps": None, "people_now": None, "items_now": None},
+    "vision": {"ai_fps": None, "video_fps": None, "people_now": None, "items_now": None,
+               "camera_error": None},   # why the camera isn't working (real robot), else null
     "map": None,   # {"seq": n, "pose": {"x_cm", "y_cm", "heading_deg"}} once a mission has run
     "arm": {"angles": None, "moving": None, "move_ms": None, "pose": None, "source": "commanded"},
     "lights": {"strip": None, "arm": None, "max": 255},

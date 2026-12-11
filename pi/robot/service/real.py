@@ -1,14 +1,14 @@
-"""The real robot behind the monitor feed (robotd.py without --fake). Spec step 3.
+"""The real robot behind the monitor feed (robotd.py without --fake). Spec steps 3 and 5.
 
 Fills the feed from the real parts:
   - SerialLink to the ESP32: link, PIR, lock, PIR-off countdown, distance, arm angles
-  - PowerMonitor: volts, level, throttled flags, and power.csv (it is the only writer)
+  - PowerMonitor: volts, level, throttled flags, battery %, and power.csv (the only writer)
   - the IMU (BNO055) if it answers: heading
-and serves the commands STOP, PIR off/on.
+and serves the commands STOP, PIR off/on, and Start cleaning / End mission: the mission
+(robot/mission.py) runs in its own thread, see robot/service/real_mission.py.
 
-Not yet (later steps of .plans/robot-monitor-spec.md):
-  step 4: camera + AI (vision section, video, "run detection")
-  step 5: missions (Start cleaning) and their map
+The camera + AI HAT (step 4) belong to one CameraFeed thread (robot/service/camera_feed.py):
+video, boxes, the vision section, "run detection", and the mission's looks all come from it.
 
 If the ESP32 isn't there or stops answering, the feed keeps going with link.esp32 = false
 and the program tries to connect again every few seconds.
@@ -24,13 +24,14 @@ from robot.serial_link import LinkError, SerialLink
 from robot.service.arm_track import ArmTracker, load_arm_poses
 from robot.service.history import History
 from robot.service.hub import StateHub
+from robot.service.real_mission import LightsLink, MissionJob, Serialized, TrackedArm, thin_path
 from robot.service.server import CommandError
 
 log = logging.getLogger(__name__)
 
 JOINTS = ("base", "shoulder", "upper", "wrist", "claw")
-PHASES = [{"name": "explore", "built": False}, {"name": "approach", "built": False},
-          {"name": "sanitize", "built": False}]
+PHASES = [{"name": "explore", "built": True}, {"name": "approach", "built": True},
+          {"name": "sanitize", "built": True}]
 STEP_HZ = 10
 RECONNECT_S = 5.0          # try the ESP32 again this often while it's missing
 LINK_LOST_S = 2.0          # silent this long = an event (short gaps are normal noise)
@@ -85,7 +86,9 @@ class RealRobot:
     def __init__(self, config: dict, name: str = "robot1", history_dir=None,
                  link: Optional[SerialLink] = None, power: Optional[PowerMonitor] = None,
                  imu=None, find_imu: Optional[Callable[[], object]] = None,
-                 version: Optional[str] = None, temp_reader: Callable[[], Optional[float]] = cpu_temp_c):
+                 version: Optional[str] = None, temp_reader: Callable[[], Optional[float]] = cpu_temp_c,
+                 make_camera: Optional[Callable[[Callable[[dict], None]], object]] = None,
+                 runner_class=None):
         self.config = config
         self.name = name
         self.link = link or SerialLink.from_config(config)
@@ -116,6 +119,15 @@ class RealRobot:
         self._imu_ok = False
         self._heading: Optional[float] = None
         self.lights = {"strip": None, "arm": None}   # only what we commanded; None = unknown
+        # Camera (step 4): make_camera(on_vision) -> CameraFeed, or None = no camera.
+        self._make_camera = make_camera
+        self.camera = None
+        self.camera_error: Optional[str] = None
+        # Missions (step 5): one job at a time; runner_class is swapped out in the tests.
+        self._runner_class = runner_class
+        self.job: Optional[MissionJob] = None
+        self.mission_end_time: Optional[float] = None
+        self._missions_run = 0
 
     # ------------------------------------------------------------------ run
 
@@ -124,15 +136,24 @@ class RealRobot:
         if self.imu is None and self._find_imu is not None:
             self.imu = self._find_imu()
             log.info("IMU: %s", "found" if self.imu else "not found (no heading)")
+        if self.imu is not None:
+            self.imu = Serialized(self.imu)   # the state thread and a mission both read it
         self.hub.set("mission", {"state": "idle", "phases": PHASES})
+        self._start_camera()
         self._connect(time.monotonic())
         self._thread = threading.Thread(target=self._loop, name="robot-state", daemon=True)
         self._thread.start()
 
     def close(self) -> None:
+        job = self.job
+        if job is not None and job.active:
+            job.stop_flag.set()
+            job.join(timeout=3)
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=2)
+        if self.camera is not None:
+            self.camera.stop()
         self.power.stop()
         self.link.close()                  # sends STOP
         if self.imu is not None:
@@ -166,6 +187,10 @@ class RealRobot:
                 self._power(now)
             self._sensors()
             self._arm_lights()
+            self._vision()
+            if self.job is not None and self.job.active:
+                self.publish_mission()          # elapsed_s ticks
+                self._map_state()
 
     def _connect(self, now: float) -> None:
         self._last_try = now
@@ -242,6 +267,9 @@ class RealRobot:
             self._last_level_event = now
             v = f"{s.volts:.2f} V " if s.volts is not None else ""
             self.history.event("power_level", f"{v}{level.upper()}" + (f" ({s.reason})" if s.reason else ""))
+        job = self.job
+        if job is not None and job.active and status.volts is not None:
+            job.min_volts = status.volts if job.min_volts is None else min(job.min_volts, status.volts)
         flags = status.flags
         battery = getattr(self.power, "battery", None)
         self.hub.set("power", {
@@ -282,14 +310,99 @@ class RealRobot:
         self.hub.set("arm", self.arm.feed())
         self.hub.set("lights", {"strip": self.lights["strip"], "arm": self.lights["arm"], "max": 255})
 
+    # ------------------------------------------------------------------ camera (step 4)
+
+    def _start_camera(self) -> None:
+        if self._make_camera is None:
+            self.camera_error = "no camera in this robot program"
+            return
+        try:
+            camera = self._make_camera(lambda msg: self.hub.publish("vision", msg))
+            camera.start()
+        except Exception as e:              # no webcam / AI HAT: everything else still works
+            self.camera_error = f"camera / AI HAT did not start: {e}"
+            log.error("%s", self.camera_error)
+            self.history.event("error", self.camera_error)
+            return
+        self.camera = camera
+        log.info("Camera feed running")
+
+    def _vision(self) -> None:
+        if self.camera is None:
+            self.hub.set("vision", {"ai_fps": None, "video_fps": None, "people_now": None,
+                                    "items_now": None, "camera_error": self.camera_error})
+            return
+        self.hub.set("vision", self.camera.status(), max_age_s=3)
+
+    def _camera_problem(self) -> Optional[str]:
+        if self.camera is None:
+            return self.camera_error or "no camera"
+        return self.camera.status().get("camera_error")
+
     # ------------------------------------------------------------------ feed extras
 
     def video_frames(self, closing: threading.Event):
-        return None                         # camera comes in step 4
+        return self.camera.frames(closing) if self.camera is not None else None
+
+    def _map_state(self) -> None:
+        m = self.map_json()
+        self.hub.set("map", {"seq": m["seq"], "pose": m["pose"]})
 
     def map_json(self) -> dict:
-        return {"note": "no mission has run yet (missions come in step 5)",
-                "seq": 0, "path": [], "obstacles": [], "pose": None}
+        job = self.job
+        ex = job.explorer if job is not None else None
+        if ex is None:
+            return {"note": "no mission since the robot program started",
+                    "seq": self._missions_run, "path": [], "obstacles": [], "pose": None}
+        poses, points = list(ex.map.poses), list(ex.map.points)
+        p = ex.pose
+        return {"note": "dead reckoning (wheel timing + IMU heading): drifts, cm",
+                # changes whenever the map grows, and for every new mission
+                "seq": self._missions_run * 1_000_000 + len(poses) + len(points),
+                "path": thin_path(poses), "obstacles": [[round(x, 1), round(y, 1)] for x, y in points],
+                "pose": {"x_cm": round(p.x, 1), "y_cm": round(p.y, 1), "heading_deg": round(p.heading, 1)}
+                if job.active else None}
+
+    # ------------------------------------------------------------------ missions
+
+    def _on_light(self, which: str, level: int) -> None:
+        self.lights[which] = level
+
+    def _mission_safe(self) -> Optional[str]:
+        """The mission's extra check before and while moving (the ESP32 lock is checked anyway)."""
+        if self._last_level == "critical":
+            return "Pi power critical"
+        return None
+
+    def _new_explorer(self):
+        from robot.explore import Explorer, ExploreSettings
+        return Explorer(LightsLink(self.link, self._on_light), ExploreSettings.from_config(self.config),
+                        safe_to_move=self._mission_safe, say=lambda m: log.info("explore: %s", m), imu=self.imu)
+
+    def _new_runner(self, explorer, look_items, should_stop, on_event):
+        runner_class = self._runner_class
+        if runner_class is None:
+            from robot.mission import MissionRunner as runner_class
+        arm = TrackedArm(self.arm, self.link, arm_poses())
+        return runner_class(explorer, look_items, arm, self.config, say=lambda m: log.info("mission: %s", m),
+                            should_stop=should_stop, on_event=on_event)
+
+    def publish_mission(self) -> None:
+        job = self.job
+        if job is not None:
+            self.hub.set("mission", job.feed())
+
+    def mission_ended(self, job: MissionJob, result: str) -> None:
+        """Called by the mission thread when the runner returns (or fails to start)."""
+        end = time.time()
+        with self._lock:
+            self.mission_end_time = end
+            record = job.finish(result, end)
+            self.publish_mission()
+        self.history.add_mission(record)
+        self.history.event("mission_end", f"{result}: {job.items_sanitized} sanitized, "
+                                          f"{job.items_found} found")
+        log.info("Mission %s ended: %s", job.id, result)
 
     # ------------------------------------------------------------------ commands
 
@@ -310,6 +423,9 @@ class RealRobot:
         return problems
 
     def stop(self) -> dict:
+        job = self.job
+        if job is not None and job.active:
+            job.stop_flag.set()                # the mission's drive loops see it within ~0.1 s
         problems = self._all_off()
         self.history.event("stop", "panel")
         if problems:
@@ -317,10 +433,37 @@ class RealRobot:
         return {"stopped": True}
 
     def mission_start(self) -> dict:
-        raise CommandError(501, "cleaning missions aren't built into the robot program yet (step 5)")
+        with self._lock:
+            if self.job is not None and self.job.active:
+                raise CommandError(409, "a mission is already running")
+            if not (self._link_up and self.link.is_alive()):
+                raise CommandError(503, "ESP32 not connected")
+            reason = self.link.lock_reason()
+            if reason:
+                raise CommandError(409, f"robot is locked ({reason})")
+            if self.imu is None or not self._imu_ok:
+                raise CommandError(409, "no IMU heading: the mission's turns need it")
+            if self._last_level == "critical":
+                raise CommandError(409, "Pi power is critical")
+            problem = self._camera_problem()
+            if problem:
+                raise CommandError(409, f"camera not working: {problem}")
+            self._missions_run += 1
+            self.mission_end_time = None
+            job = MissionJob(self, time.strftime("%Y%m%d-%H%M%S"), self.camera.look_items,
+                             make_runner=self._new_runner, make_explorer=self._new_explorer)
+            self.job = job
+            self.publish_mission()
+        self.history.event("mission_start", "cleaning")
+        job.start()
+        return {"mission": job.id}
 
     def mission_stop(self) -> dict:
-        raise CommandError(409, "no mission is running")
+        job = self.job
+        if job is None or not job.active:
+            raise CommandError(409, "no mission is running")
+        self.history.event("mission_stop", "panel")
+        return self.stop()
 
     def set_pir(self, on: bool) -> dict:
         if not (self._link_up and self.link.is_alive()):
@@ -333,4 +476,11 @@ class RealRobot:
         return {"pir_lock_on": on}
 
     def detect(self) -> dict:
-        raise CommandError(501, "the camera isn't in the robot program yet (step 4)")
+        problem = self._camera_problem()
+        if problem:
+            raise CommandError(503, f"camera not working: {problem}")
+        people, items, _ = self.camera.latest()
+        found = ", ".join(f"{i.label} {i.score:.2f}" for i in items) or "no items"
+        detail = f"{len(people)} people, {found}"
+        self.history.event("detect", detail)
+        return {"people": len(people), "items": len(items), "detail": detail}
