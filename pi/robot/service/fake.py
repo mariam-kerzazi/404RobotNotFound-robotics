@@ -52,6 +52,7 @@ class FakeRobot:
         self.park = tuple(load_arm_poses()["park"])   # the taught park in pi/arm_poses.yaml
         self.arm = ArmTracker(self.link, poses={"park": self.park, "reach": REACH})
         self._park_at = None          # fake: park the arm again at this time
+        self.stop_requests = 0        # STOP presses so far (autostart.py gives up when it changes)
         self.history = History(name, history_dir, on_event=lambda e: self.hub.publish("event", e))
         self.person_every_s = person_every_s
         self.still = still             # the camera scene never moves (for checking box alignment)
@@ -399,6 +400,7 @@ class FakeRobot:
     # ------------------------------------------------------------------ commands
 
     def stop(self) -> dict:
+        self.stop_requests += 1
         problems = []
         for name, action in (("wheels", self.link.stop), ("strip", lambda: self.link.light(0)),
                              ("arm light", lambda: self.link.arm_light(0))):

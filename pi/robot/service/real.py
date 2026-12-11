@@ -119,6 +119,8 @@ class RealRobot:
         self._imu_ok = False
         self._heading: Optional[float] = None
         self.lights = {"strip": None, "arm": None}   # only what we commanded; None = unknown
+        self.stop_requests = 0             # STOP presses so far: anything waiting to start the robot
+                                           # by itself (autostart.py) must give up when this changes
         # Camera (step 4): make_camera(on_vision) -> CameraFeed, or None = no camera.
         self._make_camera = make_camera
         self.camera = None
@@ -423,6 +425,7 @@ class RealRobot:
         return problems
 
     def stop(self) -> dict:
+        self.stop_requests += 1
         job = self.job
         if job is not None and job.active:
             job.stop_flag.set()                # the mission's drive loops see it within ~0.1 s

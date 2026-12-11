@@ -767,3 +767,11 @@ def test_real_camera_that_wont_start_leaves_the_rest_working():
         assert any(e["kind"] == "error" and "AI HAT" in e["detail"] for e in robot.history.events())
     finally:
         robot.close()
+
+
+def test_stop_presses_are_counted(real_robot, fake_robot):
+    robot, _, _ = real_robot
+    for r in (robot, fake_robot):
+        before = r.stop_requests
+        r.stop()
+        assert r.stop_requests == before + 1     # autostart.py cancels when this changes
