@@ -4,6 +4,8 @@ A small indoor mecanum robot that cleans a room by itself. It drives over the fl
 its light bar on (a stand-in for UV). When the camera sees a cup or bottle, it drives up to it,
 sanitizes it by tracing an upside-down U around it with the arm's LED, and then goes on cleaning.
 
+**Running a demo?** Follow [docs/demo-runbook.md](docs/demo-runbook.md).
+
 - **Raspberry Pi 5** (the brain, Python): camera + AI HAT+ (Hailo-8L, YOLOv8s), IMU, decisions,
   and the live feed for the laptop panel.
 - **ESP32 on the ACEBOTT car shield** (the body, Arduino C++): wheels, 5-servo arm, ultrasonic
@@ -27,8 +29,8 @@ wheels if the Pi goes quiet for 300 ms, and turns everything off by itself when 
 | Sanitize (the U around the bottle) | ✅ tested on the robot, also right after an approach |
 | Cleaning rows (coverage) | ✅ tested on the robot (3 straight rows, stops at walls) |
 | Battery % (energy counting) | 🟡 written; learns the pack's capacity from full-to-dead runs |
-| Laptop panel + robot program (`robotd.py`) | 🟡 live feed, safety, power and battery work; video and missions to come |
-| Mission runner (clean → find → approach → sanitize → clean) | 🟡 works in the simulator; floor test next, then inside robotd |
+| Laptop panel + robot program (`robotd.py`) | 🟡 live feed, safety, power, battery and video work on the robot; starts at boot; missions not floor-tested yet |
+| Mission runner (clean → find → approach → sanitize → clean) | 🟡 works in the simulator; runs inside robotd (panel's Start cleaning); floor test next |
 
 ## Layout
 
