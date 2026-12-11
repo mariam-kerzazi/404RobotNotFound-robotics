@@ -80,6 +80,8 @@ class BNO055:
         self.bus = bus  # anything with open(address), read(reg, n), write(reg, value), close()
         self.address = address
         self.bus_number = bus_number
+        self.resets = 0                # times the chip restarted on its own and was switched back
+        self._maybe_reset = False      # a reading failed: check the mode at the next good one
 
     @classmethod
     def from_config(cls, config: dict, **kwargs) -> "BNO055":
@@ -114,13 +116,42 @@ class BNO055:
         for attempt in range(READ_TRIES):
             try:
                 h, r, p = struct.unpack("<hhh", self.bus.read(REG_EULER, 6))
-                return h / 16.0, r / 16.0, p / 16.0
             except OSError as e:
                 last_error = e
+                self._maybe_reset = True
                 if attempt < READ_TRIES - 1:
                     time.sleep(READ_RETRY_S)
+                continue
+            # Floor test 2026-12-11: after a dropout the chip had restarted in config mode and
+            # then read a heading of exactly 0 forever, so every turn "turned 0" (wheels stuck?).
+            # After any dropout, or a reading of exactly 0/0/0 (what config mode gives), check.
+            if self._maybe_reset or (h == 0 and r == 0 and p == 0):
+                self._maybe_reset = False
+                self._fix_mode()
+            return h / 16.0, r / 16.0, p / 16.0
         raise IMUError(f"IMU stopped answering ({last_error.strerror}): "
                        "check the 4 wires") from last_error
+
+    def _fix_mode(self) -> None:
+        """If the chip has restarted (it starts in config mode: no heading), switch it back to
+        IMU mode and raise IMUError: its heading starts again from 0, so a turn in progress
+        can't trust it. The next reading after this is good again."""
+        try:
+            mode = self.bus.read(REG_MODE, 1)[0]
+        except OSError:
+            self._maybe_reset = True          # look again at the next reading
+            return
+        if mode == MODE_IMU:
+            return
+        self.resets += 1
+        try:
+            self.bus.write(REG_MODE, MODE_CONFIG)
+            time.sleep(0.03)
+            self.bus.write(REG_MODE, MODE_IMU)
+            time.sleep(0.02)
+        except OSError as e:
+            raise IMUError(f"IMU restarted and didn't take IMU mode again ({e.strerror})") from e
+        raise IMUError("IMU had restarted (loose wire?): switched it back on, heading starts again from 0")
 
     def yaw(self) -> float:
         """Which way the robot points, in degrees, counter-clockwise positive, -180 .. +180."""

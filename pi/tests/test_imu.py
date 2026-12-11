@@ -30,6 +30,9 @@ class FakeBus:
             return struct.pack("<hhh", round(self.heading * 16), 5 * 16, -2 * 16)
         if reg == 0x35:
             return bytes([0b00110000])   # gyro 3, others 0
+        if reg == 0x3D:                  # mode: the last one written (config mode at power-on)
+            modes = [v for r, v in self.writes if r == 0x3D]
+            return bytes([modes[-1] if modes else 0x00])
         raise AssertionError(f"unexpected register 0x{reg:02X}")
 
     def close(self):
@@ -124,3 +127,24 @@ def test_imu_gone_for_good_still_stops(monkeypatch):
     imu = started(FlakyBus(drops=100))
     with pytest.raises(IMUError, match="check the 4 wires"):
         imu.read_euler()
+
+
+def test_a_chip_that_restarted_is_switched_back_and_says_so(monkeypatch):
+    """Floor test 2026-12-11: after a dropout the chip restarted in config mode and read a
+    heading of 0 forever; every turn then 'turned 0'. Now it's noticed and fixed."""
+    monkeypatch.setattr("robot.imu.time.sleep", lambda s: None)
+    bus = FlakyBus(drops=1, heading=0.0)
+    imu = started(bus)
+    bus.writes.append((0x3D, 0x00))     # the chip restarted: back in config mode
+    with pytest.raises(IMUError, match="restarted"):
+        imu.read_euler()
+    assert bus.writes[-1] == (0x3D, MODE_IMU)
+    assert imu.resets == 1
+    assert imu.read_euler()[0] == 0.0   # and the next reading is fine
+
+
+def test_a_normal_dropout_does_not_count_as_a_restart(monkeypatch):
+    monkeypatch.setattr("robot.imu.time.sleep", lambda s: None)
+    imu = started(FlakyBus(drops=1, heading=30.0))
+    assert imu.read_euler()[0] == 30.0
+    assert imu.resets == 0
