@@ -76,6 +76,9 @@ def test_video_frames_are_jpegs_640_wide():
         assert jpg[:2] == b"\xff\xd8"                  # JPEG start
         img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
         assert img.shape[1] == 640
+        deadline = time.monotonic() + 2
+        while feed.status()["ai_fps"] is None and time.monotonic() < deadline:
+            time.sleep(0.02)                           # needs 2 AI results (slow on some laptops)
         assert feed.status()["ai_fps"] is not None
         closing.set()
         frames.close()
@@ -96,3 +99,27 @@ def test_camera_problems_are_reported_not_fatal():
         assert feed.look_items()
     finally:
         feed.stop()
+
+
+def test_weak_sightings_go_to_the_mission_but_not_the_panel():
+    class Weak(FakeDetector):
+        def detect_all(self, skip=0, zoom=None):
+            people, _ = super().detect_all(skip, zoom)
+            return people, [Item("bottle", 0.9, (0.1, 0.4, 0.2, 0.8)), Item("cup", 0.25, (0.6, 0.4, 0.7, 0.8))]
+    msgs = []
+    feed = CameraFeed(Weak(), on_vision=msgs.append, show_threshold=0.4)
+    feed.start()
+    try:
+        assert [i.label for i in feed.look_items()] == ["bottle", "cup"]   # the mission sees both
+        time.sleep(0.05)
+        assert [i["kind"] for i in msgs[-1]["items"]] == ["bottle"]       # the panel shows the sure one
+        assert feed.status()["items_now"] == 1
+    finally:
+        feed.stop()
+
+
+def test_from_config_asks_the_ai_for_weak_sightings():
+    from robot.config import load_config
+    feed = CameraFeed.from_config(load_config())
+    assert feed.detector.item_threshold == 0.2
+    assert feed.show_threshold == 0.4

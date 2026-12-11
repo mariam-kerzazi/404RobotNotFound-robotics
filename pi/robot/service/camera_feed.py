@@ -30,7 +30,8 @@ log = logging.getLogger(__name__)
 class CameraFeed:
     def __init__(self, detector, on_vision: Optional[Callable[[dict], None]] = None,
                  robot_name: str = "robot1", video_fps: float = 5.0, video_width: int = 640,
-                 jpeg_quality: int = 70, near_height: float = 0.6, zoom=None):
+                 jpeg_quality: int = 70, near_height: float = 0.6, zoom=None,
+                 show_threshold: float = 0.0):
         self.detector = detector
         self.on_vision = on_vision
         self.robot_name = robot_name
@@ -39,6 +40,9 @@ class CameraFeed:
         self.jpeg_quality = jpeg_quality
         self.near_height = near_height          # a person this tall in the picture = "near"
         self.zoom = zoom                        # optional second look for far items (halves the AI rate)
+        # The detector reports weak sightings too (the approach follows an item down to 20 %),
+        # but the panel's boxes and counts only show items at least this sure.
+        self.show_threshold = show_threshold
         self._lock = threading.Condition()
         self._frame = None                      # latest RGB picture
         self._frame_t = 0.0                     # when it was taken (time.time())
@@ -55,11 +59,17 @@ class CameraFeed:
 
     @classmethod
     def from_config(cls, config: dict, **kwargs) -> "CameraFeed":
+        import copy
         from robot.vision import PersonDetector
         v = config.get("vision", {})
         zoom = tuple(v["zoom_box"]) if v.get("feed_zoom") and v.get("zoom_box") else None
-        return cls(PersonDetector.from_config(config), near_height=v.get("near_height", 0.6),
-                   video_fps=v.get("video_fps", 5.0), zoom=zoom, **kwargs)
+        show = float(v.get("item_threshold", 0.4))
+        # Like scripts/approach.py: ask the AI for sightings down to 20 %. pick_item() only uses
+        # those to keep following an item already seen at item_threshold+, near where it was.
+        detector_config = copy.deepcopy(config)
+        detector_config.setdefault("vision", {})["item_threshold"] = min(show, 0.2)
+        return cls(PersonDetector.from_config(detector_config), near_height=v.get("near_height", 0.6),
+                   video_fps=v.get("video_fps", 5.0), zoom=zoom, show_threshold=show, **kwargs)
 
     # ------------------------------------------------------------------ the thread
 
@@ -110,7 +120,8 @@ class CameraFeed:
     def look_items(self, timeout_s: float = 2.0) -> list:
         """The cups/bottles in the first picture taken after this call (at most timeout_s
         later; [] if the camera has nothing new). The robot has stopped by the time the
-        mission looks, so this picture shows where things are now."""
+        mission looks, so this picture shows where things are now. Includes weak sightings
+        (down to 20 %): the mission filters by score itself."""
         asked = time.time()
         deadline = time.monotonic() + timeout_s
         with self._lock:
@@ -138,7 +149,8 @@ class CameraFeed:
             "people": [{"box": [round(v, 3) for v in p.box], "score": round(p.score, 2),
                         "near": (p.box[3] - p.box[1]) >= self.near_height} for p in people],
             "items": [{"kind": i.label, "box": [round(v, 3) for v in i.box], "score": round(i.score, 2),
-                       "offset": round(i.offset, 3), "width": round(i.width, 3)} for i in items],
+                       "offset": round(i.offset, 3), "width": round(i.width, 3)}
+                      for i in items if i.score >= self.show_threshold],
         }
 
     def status(self) -> dict:
@@ -146,8 +158,9 @@ class CameraFeed:
         with self._lock:
             ai = _rate(self._ai_times)
             video = _rate(self._video_times) if self._viewers else None
+            shown = sum(1 for i in self._items if i.score >= self.show_threshold)
             return {"ai_fps": ai, "video_fps": video, "people_now": len(self._people),
-                    "items_now": len(self._items), "camera_error": self.error}
+                    "items_now": shown, "camera_error": self.error}
 
     def frames(self, closing: threading.Event) -> Optional[Iterator[bytes]]:
         """JPEG pictures for /video.mjpg, about video_fps a second. None without OpenCV."""
