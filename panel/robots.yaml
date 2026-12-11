@@ -1,0 +1,10 @@
+# The robots this panel watches. One line per robot (spec: .plans/robot-monitor-spec.md).
+#   name:  must match monitor.name in that robot's pi/config.yaml
+#   host:  its address on the laptop's hotspot
+#   port:  monitor.port in pi/config.yaml
+# Command tokens are NOT here: they go in panel/secrets/robot_tokens.yaml (git-ignored).
+# `python panel/panel.py --fake` ignores this file and watches the fake robot on this laptop.
+robots:
+  - name: robot1
+    host: robot1.local
+    port: 8080

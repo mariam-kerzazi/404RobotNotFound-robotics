@@ -1,0 +1,313 @@
+"""Drive up to a cup or bottle: the camera steers, the ultrasonic says when to stop.
+
+Each step:
+1. Look (front camera + AI HAT). No cup/bottle -> stop ("lost").
+2. Ultrasonic says it's at target_cm or closer -> stop ("arrived").
+3. Not straight ahead -> turn toward it a little (IMU), then look again.
+4. Straight ahead -> drive a short step, stopping early at target_cm.
+
+Safety: every turn and drive checks the PIR lock and the power (Explorer._check),
+the ultrasonic stops the drive at target_cm, and it gives up after max_steps.
+The arm goes to its "park" pose first, so it doesn't block the camera or ultrasonic.
+
+plan() is pure (no hardware), so the unit tests can check every decision.
+"""
+import math
+import time
+from dataclasses import dataclass
+from typing import Callable, Optional, Tuple
+
+from robot.explore import Stop
+from robot.imu import IMUError, wrap
+
+
+@dataclass
+class ApproachSettings:
+    target_cm: float = 15.0        # stop this far from the item (ultrasonic)
+    step_cm: float = 20.0          # drive at most this far between looks
+    centre_band: float = 0.15      # |offset| below this counts as "ahead" (offset -1 left .. +1 right)
+    half_fov_deg: float = 26.0     # degrees from the picture centre to its edge (measured: 10 deg turn = 0.39 offset)
+    max_steps: int = 20            # give up after this many looks
+    camera_right_cm: float = 8.0   # the webcam sits this far right of the robot's centre line
+    camera_yaw_deg: float = 0.0    # the webcam is turned this far (negative = to the right)
+    width_k: float = 8.07          # camera distance guess: cm = width_k / width + width_c
+    width_c: float = -16.3         #   (fitted to a water bottle on 2026-12-08: 7 % wide = ~99 cm)
+    disagree_cm: float = 15.0      # ultrasonic this much further than the camera's guess = it missed
+    close_cm: float = 30.0         # lost from view closer than this (after driving at it): finish by ultrasonic
+    edge_turn_deg: float = 10.0    # item cut off by the picture's edge: turn this far toward that edge
+    far_cm: float = 120.0          # lost when last seen further than this: drive a step closer...
+    max_creeps: int = 2            #   ...at most this many times per run, then look again
+    look_retries: int = 2          # nothing seen: look this many more times before "lost"
+    retry_wait_s: float = 0.5      #   waiting this long before each (a blurred picture passes)
+    arrive_margin_cm: float = 5.0  # this close to target_cm counts as arrived (close up the off-side
+                                   # camera can't centre it: a centred bottle sits at the picture's edge)
+    final_creep_cm: float = 0.0    # > 0: after "arrived", drive the last bit straight to target_cm by
+                                   # ultrasonic, at most this far. Off (0) by default. The sanitize arm
+                                   # needs the robot ~10 cm from the bottle, but "arrived" can be
+                                   # target_cm + arrive_margin_cm away (2026-12-09: 17 cm for a 10 cm target).
+    drive_speed: float = 0.6
+    drive_cm_per_s: float = 17.0
+
+    @classmethod
+    def from_config(cls, config: dict) -> "ApproachSettings":
+        a = dict(config.get("approach", {}))
+        e = config.get("explore", {})
+        a.setdefault("drive_speed", e.get("drive_speed", 0.6))
+        a.setdefault("drive_cm_per_s", e.get("drive_cm_per_s", 17.0))
+        return cls(**{k: type(getattr(cls(), k))(v) for k, v in a.items() if hasattr(cls(), k)})
+
+
+def camera_distance(item, s: ApproachSettings) -> float:
+    """Rough distance (cm) from how wide the item looks. Wider = closer."""
+    return max(1.0, s.width_k / max(item.width, 0.01) + s.width_c)
+
+
+def best_distance(item, ultrasonic_cm: Optional[float], s: ApproachSettings) -> float:
+    """The ultrasonic is exact when it sees the item, but a narrow bottle slips past its
+    beam and it measures the wall or door behind instead (floor run 9: 34 cm to the door
+    while the bottle was 26 cm away, so it drove too far). So: take the CLOSER of the two.
+    Stopping a little short is safe; driving too far is not."""
+    cam = camera_distance(item, s)
+    if ultrasonic_cm is None or ultrasonic_cm <= 0:
+        return cam
+    return float(min(cam, ultrasonic_cm))
+
+
+def pick_item(items, label: Optional[str], last=None, min_score: float = 0.4,
+              track_score: float = 0.2, track_offset: float = 0.4):
+    """Choose which cup/bottle to drive to. Returns (item or None, label to stick to).
+
+    label None (first look): take the one the AI is surest of and remember its kind.
+    After that only that kind counts: floor run 5 had the AI call a plastic bin a "cup"
+    (44 %) now and then, and the robot kept switching between the bin and the bottle.
+
+    A new item needs min_score. Once it's been seen (last = the item from the previous
+    look), a weaker sighting (track_score or more) also counts if it's within
+    track_offset of where it was: from ~2.3 m the AI is only 20-30 % sure of a bottle
+    (2026-12-09), so it was "lost" with the bottle in plain view."""
+    strong = [i for i in items if i.score >= min_score]
+    if label is None:
+        if not strong:
+            return None, None
+        label = max(strong, key=lambda i: i.score).label
+    same = [i for i in strong if i.label == label]
+    if same:
+        return max(same, key=lambda i: i.width), label
+    if last is not None:
+        near = [i for i in items if i.label == label and i.score >= track_score
+                and abs(i.offset - last.offset) <= track_offset]
+        if near:
+            return max(near, key=lambda i: i.score), label
+    return None, label
+
+
+def swinging(turns, flips: int = 3) -> bool:
+    """True when the last turns (+1 left / -1 right, no drive between) changed direction
+    `flips` times: floor run 6 swung +10/-8 for 13 steps without moving closer."""
+    changes = sum(1 for a, b in zip(turns, turns[1:]) if a != b)
+    return changes >= flips
+
+
+def steady_weak_sighting(looks, label: Optional[str] = None, track_score: float = 0.2,
+                         need: int = 3, offset_tol: float = 0.05):
+    """First sighting of a far item the AI is never 40 % sure of.
+
+    looks: the items from several pictures in a row (a list of lists). A weak sighting
+    (track_score or more) in the same place (offset within offset_tol) in at least `need`
+    of them is real, not a one-off mistake: return the latest of those. Else None.
+    From the room's end (~2.4 m, 2026-12-09) the bottle showed up at 20-30 % in 5 of
+    15 pictures, always at the same spot."""
+    weak = [i for items in looks for i in items
+            if i.score >= track_score and (label is None or i.label == label)]
+    for candidate in reversed(weak):
+        same_place = sum(1 for items in looks
+                         if any(i.label == candidate.label and i.score >= track_score
+                                and abs(i.offset - candidate.offset) <= offset_tol for i in items))
+        if same_place >= need:
+            return candidate
+    return None
+
+
+EDGE = 0.01   # a box this close to the picture's side touches the edge
+
+
+def cut_off(item) -> bool:
+    """True when the item's box touches the left or right edge of the picture."""
+    return item.box[0] <= EDGE or item.box[2] >= 1.0 - EDGE
+
+
+def ultrasonic_sees_it(item, ultrasonic_cm: Optional[float], s: ApproachSettings) -> bool:
+    """True when the ultrasonic reads about the same distance as the camera's guess,
+    so its beam (straight ahead of the robot's centre) is hitting the item.
+
+    "About the same" shrinks up close: within 30 % of the camera's guess (at least 5 cm,
+    at most disagree_cm). A flat 15 cm let a 17 cm camera guess "agree" with the door
+    29 cm away (floor run, 2026-12-09), and the robot stopped 28 cm short."""
+    if ultrasonic_cm is None or ultrasonic_cm <= 0:
+        return False
+    cam = camera_distance(item, s)
+    allowed = min(s.disagree_cm, max(5.0, 0.3 * cam))
+    return abs(ultrasonic_cm - cam) <= allowed
+
+
+def wanted_offset(distance_cm: float, s: ApproachSettings) -> float:
+    """Where in the picture the item shows up when it's straight ahead of the ROBOT's centre.
+    The camera sits camera_right_cm to the right, so such an item looks a bit LEFT (negative),
+    more so the closer it is. A camera turned right (camera_yaw_deg < 0) shifts it left too,
+    the same amount at every distance."""
+    deg = math.degrees(math.atan2(s.camera_right_cm, max(distance_cm, 1.0))) - s.camera_yaw_deg
+    return max(-1.0, min(1.0, -deg / s.half_fov_deg))
+
+
+def plan(item, distance_cm: Optional[float], s: ApproachSettings) -> Tuple[str, float]:
+    """What to do next: ("lost", 0), ("arrived", 0), ("turn", deg CCW+), or ("drive", cm).
+
+    item: the cup/bottle the camera sees (needs .offset and .width), or None.
+    distance_cm: ultrasonic reading, or None/0/-1 if there isn't a good one."""
+    if item is None:
+        return "lost", 0.0
+    dist = best_distance(item, distance_cm, s)
+    if dist <= s.target_cm + s.arrive_margin_cm:
+        error = item.offset - wanted_offset(dist, s)
+        if ultrasonic_sees_it(item, distance_cm, s) or abs(error) <= s.centre_band:
+            return "arrived", 0.0
+        if not cut_off(item):
+            # Only the camera says "close", and the item is off to the side of the picture,
+            # where the wide lens stretches it: it looks wider = closer than it is (floor run
+            # 2026-12-09: "18 cm" at offset -0.58, really 28 cm). Turn to it and look again.
+            return "turn", round(-error * s.half_fov_deg, 1)
+    if dist < s.close_cm and ultrasonic_sees_it(item, distance_cm, s):
+        # Close up the camera (8 cm off to the side) sees the item near the picture's edge, so
+        # its offset is poor. But the ultrasonic points along the robot's centre and reads the
+        # same distance as the camera: it's hitting the item. Drive the last bit straight.
+        return "drive", round(dist - s.target_cm, 1)
+    if cut_off(item) and item.width < 0.9:
+        # The box only covers the part still in the picture, so its centre looks less far out
+        # than the item really is (floor run 4: it turned the WRONG way here). Turn toward it.
+        return "turn", s.edge_turn_deg if item.box[0] <= EDGE else -s.edge_turn_deg
+    error = item.offset - wanted_offset(dist, s)
+    if abs(error) > s.centre_band:
+        # too far right in the picture = turn right = negative (clockwise)
+        return "turn", round(-error * s.half_fov_deg, 1)
+    return "drive", round(min(s.step_cm, dist - s.target_cm), 1)
+
+
+def creep_cm(item, ultrasonic_cm: Optional[float], s: ApproachSettings) -> float:
+    """After "arrived": how far to creep straight ahead to get to target_cm. 0 = don't.
+
+    Only when the ultrasonic is hitting the item (it reads about what the camera guesses):
+    if its beam slipped past a narrow bottle to the wall behind, creeping "to the wall"
+    would push the robot into the bottle. Never more than final_creep_cm."""
+    if s.final_creep_cm <= 0 or item is None or not ultrasonic_sees_it(item, ultrasonic_cm, s):
+        return 0.0
+    gap = ultrasonic_cm - s.target_cm
+    if gap < 1.0:
+        return 0.0      # already there
+    return round(min(gap, s.final_creep_cm), 1)
+
+
+class Approach:
+    def __init__(self, explorer, look: Callable[[], Optional[object]], settings: ApproachSettings,
+                 say: Callable[[str], None] = print):
+        self.ex = explorer          # robot.explore.Explorer: its turn(), distance() and safety checks
+        self.link = explorer.link
+        self.look = look            # returns the closest cup/bottle, or None
+        self.s = settings
+        self.say = say
+
+    def drive(self, cm: float) -> Optional[float]:
+        """Drive forward about cm (timed), stopping early if the ultrasonic says target_cm or closer.
+        plan() already shortened cm when the camera thinks the item is close.
+        Returns how many degrees the robot turned while driving (IMU; CCW +), or None without one.
+        It should be ~0: anything else means the wheels pull the robot round."""
+        imu = getattr(self.ex, "imu", None)
+        yaw0 = self._yaw(imu)
+        self._drive(cm)
+        yaw1 = self._yaw(imu)
+        return None if yaw0 is None or yaw1 is None else round(wrap(yaw1 - yaw0), 1)
+
+    @staticmethod
+    def _yaw(imu) -> Optional[float]:
+        if imu is None:
+            return None
+        try:
+            return imu.yaw()
+        except IMUError:
+            return None
+
+    def _drive(self, cm: float) -> None:
+        limit = cm / self.s.drive_cm_per_s
+        start = time.monotonic()
+        try:
+            while time.monotonic() - start < limit:
+                self.ex._check()
+                d, age = self.link.distance()
+                if d is not None and 0 < d <= self.s.target_cm and age is not None and age < 0.3:
+                    break
+                self.link.move(self.s.drive_speed, 0, 0)
+                time.sleep(0.1)
+        finally:
+            self.link.stop()
+
+    def run(self) -> str:
+        """Returns why it ended: arrived, lost, stuck, too_many_steps, or stopped (safety)."""
+        last = None   # (action, best distance) from the step before
+        turns = []    # turn directions since the last drive, to spot left-right-left swinging
+        creeps = 0    # steps driven blind toward an item lost far away
+        try:
+            for step in range(1, self.s.max_steps + 1):
+                item = self.look()
+                for _ in range(self.s.look_retries):
+                    if item is not None:
+                        break
+                    # Floor run 8: a picture taken while the robot still rocked after a drive
+                    # was too blurred for the AI. Wait and look again before calling it lost.
+                    time.sleep(self.s.retry_wait_s)
+                    item = self.look()
+                dist = self.ex.distance()
+                action, amount = plan(item, dist, self.s)
+                if action == "lost" and last and last[0] == "drive" and last[1] < self.s.close_cm:
+                    # Close and lined up, then it slid out of the picture (the camera sits off to
+                    # the side). The ultrasonic points along the robot's centre: finish with it.
+                    self.say(f"step {step}: out of the picture at ~{last[1]:.0f} cm -> finishing by ultrasonic")
+                    self.drive(max(0.0, last[1] - self.s.target_cm))
+                    return "arrived"
+                if action == "lost" and last and last[1] > self.s.far_cm and creeps < self.s.max_creeps:
+                    # Far away the AI misses a small bottle now and then. It was last seen
+                    # straight-ish ahead: drive one step closer (it looks bigger) and look again.
+                    creeps += 1
+                    self.say(f"step {step}: lost at ~{last[1]:.0f} cm (far, small in the picture)"
+                             f" -> driving {self.s.step_cm:.0f} cm closer to look again")
+                    self.drive(self.s.step_cm)
+                    time.sleep(0.5)
+                    continue
+                if item is not None:
+                    last = (action, best_distance(item, dist, self.s))
+                seen = (f"{item.label} offset {item.offset:+.2f}, width {item.width:.0%} "
+                        f"(~{camera_distance(item, self.s):.0f} cm)" if item is not None else "nothing")
+                self.say(f"step {step}: camera {seen} | ultrasonic {dist:.0f} cm -> {action}"
+                         + (f" {amount:+.0f}" if action in ("turn", "drive") else ""))
+                if action == "arrived":
+                    extra = creep_cm(item, dist, self.s)
+                    if extra > 0:
+                        self.say(f"         creeping the last {extra:.0f} cm straight (ultrasonic stops it)")
+                        self.drive(extra)
+                if action in ("arrived", "lost"):
+                    return action
+                if action == "turn":
+                    turns.append(1 if amount > 0 else -1)
+                    if swinging(turns):
+                        self.say("turning back and forth without getting closer -> stopping")
+                        return "stuck"
+                    self.ex.turn(amount)
+                else:
+                    turns = []
+                    turned = self.drive(amount)
+                    if turned is not None:
+                        self.say(f"         (heading changed {turned:+.1f} deg while driving)")
+                time.sleep(0.5)   # let it settle before the next look
+            return "too_many_steps"
+        except Stop as e:
+            self.link.stop()
+            self.say(f"STOPPED: {e}")
+            return "stopped"

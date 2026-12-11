@@ -1,0 +1,114 @@
+# Robot configuration — pins, thresholds and speeds all live here.
+
+serial:
+  # Find the right port on the Pi with:  ls -l /dev/serial/by-id/
+  # Using the /dev/serial/by-id/... path is best: it never changes between reboots.
+  port: /dev/ttyUSB0
+  baud: 115200
+  ready_timeout_s: 5.0   # how long to wait for the ESP32 to say READY after connecting
+  link_timeout_s: 0.5    # no message from the ESP32 for this long = link is dead
+  move_rate_hz: 10       # how often MOVE is repeated while driving (ESP32 stops after 300 ms of silence)
+
+# The PIR and the lights are on the ESP32, not the Pi (see esp32/robot_body/config.h):
+#   PIR GPIO 34, light strip MOSFET GPIO 22, LED module GPIO 21.
+# The Pi reads them through the serial link (PIR / LOCK messages, LIGHT command).
+# The IMU is on the Pi's own I2C: see the imu: section below.
+
+lights:
+  on_level: 255            # LIGHT level used when the lights (UV stand-in) are on, 0..255
+
+camera:
+  # "usb"      = the Logitech Brio 101 webcam: faces the FRONT. The main camera (people ahead, cups, bottles).
+  # "picamera" = Pi Camera Module v2.1 (imx219) on the ribbon cable: faces the BACK (same way as the PIR).
+  source: usb
+  # Logitech Brio 101. This by-id path stays the same across reboots (it's /dev/video8 right now).
+  usb_device: /dev/v4l/by-id/usb-046d_Brio_101_2542APPF2UX8-video-index0
+
+# Person detection on the AI HAT+ (Hailo-8L). Uses camera.source above.
+vision:
+  hef: /usr/share/hailo-models/yolov8s_h8l.hef   # YOLOv8s built for the Hailo-8L (comes with hailo-all)
+  person_threshold: 0.5  # ignore "people" the AI is less sure about than this (0..1)
+  near_height: 0.6       # a person filling more than 60 % of the picture's height counts as "near"
+  item_threshold: 0.4    # cups and bottles: ignore ones the AI is less sure about than this
+  # Far items: approach.py also looks at this part of the picture on its own, at full size
+  # (x0, y0, x1, y1 fractions). The camera is low, so far-off floor is near the top.
+  # Middle half x top half = 640x360 of the 1280x720 webcam: things look 2x bigger.
+  zoom_box: [0.25, 0.0, 0.75, 0.5]
+
+# Pi power warnings (robot/power.py). The Pi 5 wants about 5.1 V; it flags under-voltage below ~4.63 V.
+power:
+  warn_volts: 4.90       # below this = "low" warning (laptop USB, or the battery getting weak)
+  critical_volts: 4.75   # below this, or under-voltage right now = "critical": stop, lights off
+  check_every_s: 5
+  log_every_s: 60        # one line in csv_file per minute, to measure battery runtime
+  csv_file: logs/power.csv
+
+battery:                 # % by counting energy: see robot/battery.py and scripts/battery.py
+  file: logs/battery.json
+  capacity_wh: null      # learned from full-to-dead runs; set a number only to start with a guess
+
+drive:
+  test_speed: 0.3        # fraction of max speed used by the test scripts
+
+# Scan-and-explore (robot/explore.py, scripts/explore.py). No IMU or wheel encoders,
+# so turns and distances are TIMED: run scripts/calibrate_motion.py and copy its numbers here.
+explore:
+  scan_steps: 12         # readings per full turn (12 = every 30 degrees)
+  turn_speed: 0.5        # turning speed (fraction of max)
+  turn_deg_per_s: 58     # tuned on 12-step floor scans (calibrate_motion.py said 45; short turns coast)
+  drive_speed: 0.6       # driving speed (0.3 was too weak for the back wheels on the floor)
+  drive_cm_per_s: 17     # measured 2026-12-07 on the floor (calibrate_motion.py)
+  step_cm: 40            # how far to drive between scans
+  stop_cm: 30            # stop if anything is closer than this
+  min_clear_cm: 60       # a direction needs this much room to be chosen
+  max_range_cm: 300      # "no echo" counts as this far
+  imu_stop_early_deg: 5  # IMU turns: cut the motors this early, the robot coasts the rest
+  back_penalty_cm: 50    # going back where it just was counts as this much less room
+  robot_width_cm: 22     # full width incl. the arm in park (measured 2026-12-09; length is 30 cm)
+  side_margin_cm: 10     # extra room wanted on each side of the robot's path
+
+approach:                # drive up to a cup/bottle (scripts/approach.py)
+  # Stopping for the sanitize arm (floor-tested 2026-12-10: ended 7 cm away, centred, and the
+  # arm's U cleared the bottle). The robot "arrives" at target_cm + arrive_margin_cm (~19 cm),
+  # where the camera and the ultrasonic both still see the bottle, then creeps straight in by
+  # up to final_creep_cm. Closer than ~15 cm neither sees a bottle reliably.
+  target_cm: 7           # stop this far away (ultrasonic): the arm's poses were taught there
+  arrive_margin_cm: 12   # "arrived" at target_cm + this
+  final_creep_cm: 12     # then drive straight to target_cm, at most this far (0 = don't)
+  step_cm: 20            # drive at most this far between camera looks
+  centre_band: 0.15      # how close to the picture's centre counts as "ahead" (0 = centre, 1 = edge)
+  half_fov_deg: 26       # degrees from the picture's centre to its edge (measured 2026-12-08: a 10 deg turn moved the bottle 0.39)
+  # Where a bottle straight ahead of the robot's middle shows up in the picture. On 2026-12-10
+  # the user raised the webcam ~17 cm, centred it and tilted it down so the floor ahead and a
+  # bottle at 1 m are both in view. Re-fitted to a bottle dead ahead, by the ULTRASONIC's
+  # distance (the approach compares everything to it) -> offset, box width:
+  #   19 cm -0.359 0.239 | 29 cm -0.212 0.187 | 40 cm -0.167 0.156 | 50 cm -0.175 0.137 | 97 cm -0.098 0.081
+  # Aim fit error < 0.7 deg; width fit within 1.5 cm. At ~10 cm only the cap shows: the AI
+  # doesn't find the bottle there (and the ultrasonic often misses it too).
+  # If the webcam is bent or moved, measure again (bottle dead ahead at 20, 30, 40, 50 and
+  # 100 cm, robot not moving) and fit these four numbers again.
+  camera_right_cm: 2.7   # fitted sideways shift of the camera's view from the robot's centre line
+  camera_yaw_deg: -0.9   # fitted turn of the camera: negative = turned right
+  width_k: 9.62          # camera distance guess: cm = width_k / width + width_c (fitted to the water bottle)
+  width_c: -21.5
+  disagree_cm: 15        # ultrasonic this much further than the camera's guess = it missed the bottle
+  max_steps: 20          # give up after this many looks (from ~2 m it took 12 of 15, 2026-12-09)
+
+monitor:                 # live feed for the panel (robotd.py, .plans/robot-monitor-spec.md)
+  name: robot1           # must match the name in the laptop's panel/robots.yaml
+  host: 0.0.0.0          # listen on the Wi-Fi (the laptop's hotspot)
+  port: 8080
+  state_every_s: 0.5     # one state message this often
+  history_dir: logs      # events.jsonl + missions.jsonl go here
+                         # commands need the token in secrets/panel_token (python robotd.py --make-token)
+
+imu:                     # Dexter BNO055 on the Pi's I2C: pin 1 3.3V, 3 SDA, 5 SCL, 6 GND
+  bus: 1                 # /dev/i2c-1
+  address: 0x28          # chip ID 0xA0 found here (2026-12-07)
+
+logging:
+  file: logs/robot.log   # relative to the pi/ folder
+  level: INFO
+
+sanitize:                # trace the U around the bottle (robot/sanitize.py, scripts/sanitize.py)
+  wrist_roll_deg: 65     # claw roll at the low poses: wrist 25 at low_left, 155 at low_right (user, 2026-12-10)
