@@ -129,6 +129,12 @@ monitor:                 # live feed for the panel (robotd.py, .plans/robot-moni
   state_every_s: 0.5     # one state message this often
   history_dir: logs      # events.jsonl + missions.jsonl go here
                          # commands need the token in secrets/panel_token (python robotd.py --make-token)
+  auto_start:            # switch the robot on -> it starts cleaning + sanitizing by itself (robot/service/autostart.py)
+    enabled: true
+    delay_s: 60          # after boot: PIR warm-up and time to step away
+    boot_window_s: 300   # only right after a real power-on; restarting robotd never starts it moving
+    retry_s: 5           # refused (someone moving near it, ESP32 not ready...): try again this often
+    give_up_s: 600       # ...for up to 10 min, then log why and stay idle
 
 imu:                     # Dexter BNO055 on the Pi's I2C: pin 1 3.3V, 3 SDA, 5 SCL, 6 GND
   bus: 1                 # /dev/i2c-1

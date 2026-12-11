@@ -85,6 +85,8 @@ def main(argv=None) -> int:
     parser.add_argument("--still", action="store_true", help="--fake: the camera scene never moves")
     parser.add_argument("--no-camera", action="store_true",
                         help="real robot: leave the webcam free (for scripts like approach.py)")
+    parser.add_argument("--no-auto-start", action="store_true",
+                        help="don't start a mission by itself after boot (config monitor.auto_start)")
     args = parser.parse_args(argv)
 
     if args.make_token:
@@ -113,6 +115,11 @@ def main(argv=None) -> int:
     robot.start()
     server.start()
     robot.hub.start(mon.get("state_every_s", 0.5))
+    # Switched on -> cleans by itself (only after a real boot, never on a restart; PIR lock stays on).
+    from robot.service.autostart import AutoStart, AutoStartSettings
+    auto = AutoStart(robot, AutoStartSettings.from_config(config))
+    if not (args.fake or args.no_auto_start):
+        auto.start()
     print(f"{what} '{args.name}' feed: http://{host}:{server.port}/state   (Ctrl+C to stop)")
     if not token:
         print("No token yet, so only STOP works. Run:  python robotd.py --make-token")
@@ -122,6 +129,7 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        auto.stop()
         robot.hub.stop()
         server.close()
         robot.close()
