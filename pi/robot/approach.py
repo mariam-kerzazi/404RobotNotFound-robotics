@@ -3,8 +3,13 @@
 Each step:
 1. Look (front camera + AI HAT). No cup/bottle -> stop ("lost").
 2. Ultrasonic says it's at target_cm or closer -> stop ("arrived").
-3. Not straight ahead -> turn toward it a little (IMU), then look again.
+3. It would pass more than miss_cm beside the robot's middle -> turn toward it (IMU), look again.
 4. Straight ahead -> drive a short step, stopping early at target_cm.
+
+"Straight ahead" is measured in cm, not in the picture: how far beside the robot's centre
+line the bottle would be if it drove straight on. A fixed band in the picture was too loose
+far away (0.10 off at 80 cm = ~3.6 cm, the floor run 2026-12-10 ended 3-4 cm to one side) and
+too tight close up.
 
 Safety: every turn and drive checks the PIR lock and the power (Explorer._check),
 the ultrasonic stops the drive at target_cm, and it gives up after max_steps.
@@ -17,6 +22,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
 
+from robot.coverage import item_sideways_cm
 from robot.explore import Stop
 from robot.imu import IMUError, wrap
 
@@ -25,7 +31,16 @@ from robot.imu import IMUError, wrap
 class ApproachSettings:
     target_cm: float = 15.0        # stop this far from the item (ultrasonic)
     step_cm: float = 20.0          # drive at most this far between looks
-    centre_band: float = 0.15      # |offset| below this counts as "ahead" (offset -1 left .. +1 right)
+    centre_band: float = 0.15      # |offset| below this counts as "ahead" (offset -1 left .. +1 right).
+                                   # Steering uses miss_cm now; this is still used to decide when the
+                                   # camera's distance guess can be trusted (a bottle off to the side
+                                   # looks wider = closer) and before a camera creep.
+    miss_cm: float = 2.5           # steer: turn only if the bottle would end up more than this far
+                                   # beside the robot's centre line (driving straight on from here)
+    min_turn_deg: float = 6.0      # the smallest turn the robot really does (it coasts after STOP):
+                                   # smaller turns are asked as this much, or not at all (see aim_deg)
+    item_radius_cm: float = 3.5    # half the bottle's width: distances are to its front, the miss is
+                                   # measured to its middle (a 500 ml bottle is ~7 cm across)
     half_fov_deg: float = 26.0     # degrees from the picture centre to its edge (measured: 10 deg turn = 0.39 offset)
     max_steps: int = 20            # give up after this many looks
     camera_right_cm: float = 8.0   # the webcam sits this far right of the robot's centre line
@@ -180,6 +195,48 @@ def robot_turn_deg(error: float, distance_cm: float, s: ApproachSettings) -> flo
     return math.degrees(math.atan2(sideways, d + s.camera_ahead_cm))
 
 
+def sideways_miss_cm(item, distance_cm: float, s: ApproachSettings) -> float:
+    """How far left (+) or right (-) of the robot's centre line the item is, in cm. Driving
+    straight on doesn't change this, so it's also how far beside the robot's middle the item
+    will be when the robot gets there.
+    distance_cm is to the item's front (ultrasonic); its middle is item_radius_cm further."""
+    return item_sideways_cm(item.offset, max(distance_cm, 1.0) + s.item_radius_cm, s.half_fov_deg,
+                            s.camera_right_cm, s.camera_yaw_deg)
+
+
+def at_least_min_turn(deg: float, s: ApproachSettings) -> float:
+    """The robot can't turn less than min_turn_deg (it coasts on after the motors stop), so a
+    smaller turn is asked as min_turn_deg: that's what it will really do anyway."""
+    if 0 < abs(deg) < s.min_turn_deg:
+        deg = math.copysign(s.min_turn_deg, deg)
+    return round(deg, 1)
+
+
+def aim_deg(item, distance_cm: float, s: ApproachSettings) -> Optional[float]:
+    """The turn (deg, CCW +) to line the robot up with the item, or None = good enough, go straight.
+
+    1. It would pass within miss_cm of the robot's middle: good enough.
+    2. The turn needed is one the robot can do (min_turn_deg or more): turn.
+    3. A smaller turn, and there's more than one drive step to go: don't turn yet. The robot
+       really turns ~6-10 deg however little it's asked (sim: left-right swinging at 60 cm),
+       and closer up the same miss in cm needs a bigger turn, so it gets fixed then.
+    4. A smaller turn, and the last look before arriving (the next drive step gets it there,
+       or it's within close_cm): turn min_turn_deg if that ends closer to the middle than now
+       (the turn needed is at least half of it), else leave it. At the "arrived" distance half
+       of 6 deg is ~2 cm sideways, under miss_cm."""
+    if abs(sideways_miss_cm(item, distance_cm, s)) <= s.miss_cm:
+        return None
+    error = item.offset - wanted_offset(distance_cm, s)
+    deg = robot_turn_deg(error, distance_cm, s)
+    if abs(deg) >= s.min_turn_deg:
+        return round(deg, 1)
+    last_look = (distance_cm <= s.close_cm
+                 or distance_cm - s.step_cm <= s.target_cm + s.arrive_margin_cm)
+    if not last_look or abs(deg) < s.min_turn_deg / 2:
+        return None
+    return at_least_min_turn(deg, s)
+
+
 def plan(item, distance_cm: Optional[float], s: ApproachSettings) -> Tuple[str, float]:
     """What to do next: ("lost", 0), ("arrived", 0), ("turn", deg CCW+), or ("drive", cm).
 
@@ -188,28 +245,36 @@ def plan(item, distance_cm: Optional[float], s: ApproachSettings) -> Tuple[str, 
     if item is None:
         return "lost", 0.0
     dist = best_distance(item, distance_cm, s)
+    sees = ultrasonic_sees_it(item, distance_cm, s)
     if dist <= s.target_cm + s.arrive_margin_cm:
         error = item.offset - wanted_offset(dist, s)
-        if ultrasonic_sees_it(item, distance_cm, s) or abs(error) <= s.centre_band:
-            return "arrived", 0.0
-        if not cut_off(item):
+        if not sees and abs(error) > s.centre_band and not cut_off(item):
             # Only the camera says "close", and the item is off to the side of the picture,
             # where the wide lens stretches it: it looks wider = closer than it is (floor run
             # 2026-12-09: "18 cm" at offset -0.58, really 28 cm). Turn to it and look again.
-            return "turn", round(robot_turn_deg(error, dist, s), 1)
-    if dist < s.close_cm and ultrasonic_sees_it(item, distance_cm, s):
-        # Close up the camera (8 cm off to the side) sees the item near the picture's edge, so
-        # its offset is poor. But the ultrasonic points along the robot's centre and reads the
-        # same distance as the camera: it's hitting the item. Drive the last bit straight.
+            return "turn", at_least_min_turn(robot_turn_deg(error, dist, s), s)
+        if sees or abs(error) <= s.centre_band:
+            # Close, and the distance can be trusted. Still well off to one side (the arm
+            # needs the bottle in front of the robot's middle)? Turn to it first.
+            deg = aim_deg(item, dist, s)
+            if deg is None or cut_off(item):
+                return "arrived", 0.0
+            return "turn", deg
+    if dist < s.close_cm and sees and (cut_off(item) or aim_deg(item, dist, s) is None):
+        # Close up the camera sees the item near the picture's edge, so its offset is poor.
+        # But the ultrasonic points along the robot's centre and reads the same distance as
+        # the camera: it's hitting the item. Drive the last bit straight.
+        # (Unless the camera, item whole in the picture, says it's well off to one side: the
+        # ultrasonic's beam is ~20 deg wide, so it also "hits" a bottle 8 cm off at 26 cm.)
         return "drive", round(dist - s.target_cm, 1)
     if cut_off(item) and item.width < 0.9:
         # The box only covers the part still in the picture, so its centre looks less far out
         # than the item really is (floor run 4: it turned the WRONG way here). Turn toward it.
         return "turn", s.edge_turn_deg if item.box[0] <= EDGE else -s.edge_turn_deg
-    error = item.offset - wanted_offset(dist, s)
-    if abs(error) > s.centre_band:
-        # too far right in the picture = turn right = negative (clockwise)
-        return "turn", round(robot_turn_deg(error, dist, s), 1)
+    deg = aim_deg(item, dist, s)
+    if deg is not None:
+        # too far right = turn right = negative (clockwise)
+        return "turn", deg
     return "drive", round(min(s.step_cm, dist - s.target_cm), 1)
 
 
@@ -303,9 +368,11 @@ class Approach:
 
     def run(self) -> str:
         """Returns why it ended: arrived, lost, stuck, too_many_steps, or stopped (safety)."""
-        last = None   # (action, best distance) from the step before
+        last = None   # (action, best distance) from the step before; after a drive, the distance
+                      # left (so "lost close up" below knows how far there is still to go)
         turns = []    # turn directions since the last drive, to spot left-right-left swinging
         creeps = 0    # steps driven blind toward an item lost far away
+        miss_before = 0.0  # how far to the side the item was (cm) at the look before the last turn
         try:
             for step in range(1, self.s.max_steps + 1):
                 item = self.look()
@@ -349,24 +416,37 @@ class Approach:
                     return action
                 if action == "turn":
                     turns.append(1 if amount > 0 else -1)
+                    d = best_distance(item, dist, self.s)
+                    miss = sideways_miss_cm(item, d, self.s)
                     if swinging(turns):
                         # Small turns overshoot (the robot can't turn less than ~6 deg). If the
                         # item is nearly straight ahead anyway, stop turning and drive on.
-                        d = best_distance(item, dist, self.s)
-                        error = item.offset - wanted_offset(d, self.s)
                         step_cm = min(self.s.step_cm, d - self.s.target_cm)
-                        if abs(error) <= 2 * self.s.centre_band and step_cm >= 1:
-                            self.say(f"         swinging, but nearly straight ahead: driving {step_cm:.0f} cm")
+                        if abs(miss) <= 2 * self.s.miss_cm and step_cm >= 1:
+                            if abs(miss_before) < abs(miss):
+                                # Swinging between two headings: the one before was the better
+                                # one (sim: drove on 4 cm off when the other side was 2 cm off).
+                                # This turn goes back to it.
+                                self.say(f"         swinging, but nearly straight ahead: back to the better"
+                                         f" side ({miss_before:+.1f} cm, not {miss:+.1f}), then driving {step_cm:.0f} cm")
+                                self.ex.turn(amount)
+                            else:
+                                self.say(f"         swinging, but nearly straight ahead: driving {step_cm:.0f} cm")
                             turns = []
                             self.drive(step_cm)
+                            last = ("drive", d - step_cm)
                             time.sleep(0.5)
                             continue
                         self.say("turning back and forth without getting closer -> stopping")
                         return "stuck"
+                    miss_before = miss
                     self.ex.turn(amount)
                 else:
                     turns = []
                     turned = self.drive(amount)
+                    # Sim: a drive from 31 cm ended 11 cm away, too close for the camera to
+                    # see the bottle, and "31 cm" was too far for the close-up rule: lost.
+                    last = ("drive", max(0.0, last[1] - amount))
                     if turned is not None:
                         self.say(f"         (heading changed {turned:+.1f} deg while driving)")
                 time.sleep(0.5)   # let it settle before the next look

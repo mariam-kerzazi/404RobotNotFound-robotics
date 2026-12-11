@@ -1,8 +1,10 @@
 """Tests for driving up to a cup/bottle. No hardware: a pretend robot and camera."""
+import math
+
 import pytest
 
-from robot.approach import (Approach, ApproachSettings, best_distance, camera_distance, creep_cm, final_creep,
-                            pick_item, plan, steady_weak_sighting, swinging,
+from robot.approach import (Approach, ApproachSettings, aim_deg, best_distance, camera_distance, creep_cm,
+                            final_creep, pick_item, plan, sideways_miss_cm, steady_weak_sighting, swinging,
                             ultrasonic_sees_it, wanted_offset)
 from robot.explore import ExploreSettings, Explorer
 from robot.vision import Item
@@ -205,6 +207,8 @@ def test_settings_from_config():
     s = ApproachSettings.from_config({"approach": {"target_cm": 12},
                                       "explore": {"drive_speed": 0.7, "drive_cm_per_s": 20}})
     assert s.target_cm == 12 and s.drive_speed == 0.7 and s.drive_cm_per_s == 20
+    s = ApproachSettings.from_config({"approach": {"miss_cm": 3, "min_turn_deg": 7}})
+    assert s.miss_cm == 3.0 and s.min_turn_deg == 7.0
 
 
 # --- a pretend robot: a bottle at some distance and angle -------------------
@@ -399,3 +403,87 @@ def test_no_camera_creep_when_the_bottle_is_cut_off_by_the_edge():
 
 def test_ultrasonic_still_wins_when_it_sees_the_bottle():
     assert final_creep(near(17), 17, CAM_CREEP) == (10.0, "ultrasonic")
+
+
+# --- steering by the sideways miss (cm), not by a band in the picture -----------------
+
+# Like config.yaml: the camera ahead of the turning centre, stop 7 cm away, "arrived" at 19.
+AIM = ApproachSettings(target_cm=7, arrive_margin_cm=12, step_cm=20, half_fov_deg=26, camera_right_cm=0,
+                       camera_yaw_deg=0, camera_ahead_cm=15, width_k=1e9)   # camera guess off: ultrasonic only
+
+
+def beside(left_cm, dist_cm, s=AIM):
+    """A bottle left_cm to the left of the robot's centre line (negative = right), dist_cm away."""
+    deg = math.degrees(math.atan2(left_cm, dist_cm + s.item_radius_cm))
+    return bottle(offset=-deg / s.half_fov_deg)
+
+
+def test_sideways_miss_in_cm():
+    assert sideways_miss_cm(beside(4, 60), 60, AIM) == pytest.approx(4, abs=0.01)
+    assert sideways_miss_cm(beside(-3, 25), 25, AIM) == pytest.approx(-3, abs=0.01)
+    s = ApproachSettings(camera_right_cm=8, half_fov_deg=26)      # off-centre camera: same answer
+    ahead = bottle(offset=wanted_offset(40 + s.item_radius_cm, s))
+    assert sideways_miss_cm(ahead, 40, s) == pytest.approx(0, abs=0.01)
+
+
+def test_small_miss_drives_on():
+    assert plan(beside(2, 80), 80, AIM) == ("drive", 20)
+    # Offset 0.18 off is outside the old 0.15 band, but at 25 cm it's only ~2.3 cm: drive.
+    near = bottle(offset=0.18)
+    assert abs(sideways_miss_cm(near, 25, AIM)) < AIM.miss_cm
+    assert plan(near, 25, AIM) == ("drive", 18)
+
+
+def test_miss_too_small_to_turn_for_far_away_is_fixed_closer():
+    # Floor run 2026-12-10: ~3.6 cm off from 80 cm in. The turn for that (~2 deg) is smaller
+    # than the robot can do: drive closer first...
+    assert plan(beside(3.6, 80), 80, AIM)[0] == "drive"
+    # ...on the last look before arriving, turn: at least the smallest turn the robot can do.
+    assert plan(beside(3.6, 35), 35, AIM) == ("turn", AIM.min_turn_deg)
+    assert plan(beside(-3.6, 35), 35, AIM) == ("turn", -AIM.min_turn_deg)
+
+
+def test_big_miss_turns_by_what_it_needs():
+    action, deg = plan(beside(-30, 80), 80, AIM)
+    assert action == "turn" and deg == pytest.approx(-17, abs=1)   # right = negative, ~atan(30 / 98)
+
+
+def test_no_turn_that_would_end_further_off_than_now():
+    # 2.6 cm off, 120 cm away: the turn for it (~1 deg) is too small for the robot. Not now.
+    assert aim_deg(beside(2.6, 120), 120, AIM) is None
+    # At arrival distance 3 cm off needs ~4 deg: half of 6 or more, so a 6 deg turn helps.
+    assert aim_deg(beside(3, 19), 19, AIM) == AIM.min_turn_deg
+
+
+def test_arrived_only_when_lined_up():
+    assert plan(beside(1, 19), 19, AIM) == ("arrived", 0.0)
+    action, deg = plan(beside(-6, 19), 19, AIM)                      # 6 cm right: the arm would miss
+    assert action == "turn" and deg < 0
+
+
+class OvershootWorld(World):
+    """Every turn goes 9 degrees, however little was asked (the real robot coasts)."""
+
+    def yaw(self):
+        if self.wz:
+            step = 9.0 if self.wz > 0 else -9.0
+            self.yaw_now += step
+            self.angle -= step
+        return self.yaw_now
+
+
+@pytest.mark.parametrize("start_angle", [5.0, -4.0])
+def test_swinging_drives_on_from_the_better_side(monkeypatch, start_angle):
+    # 35 cm away the bottle swings between 5 deg left (~3.4 cm) and 4 deg right (~2.7 cm):
+    # each 6 deg turn really goes 9. After a few swings it drives on, from the 4 deg side.
+    monkeypatch.setattr("robot.explore.time.sleep", lambda s: None)
+    monkeypatch.setattr("robot.approach.time.sleep", lambda s: None)
+    w = OvershootWorld(dist=35, angle=start_angle)
+    ex = Explorer(w, ExploreSettings(settle_s=0, turn_deg_per_s=60), say=lambda m: None, imu=w)
+    s = ApproachSettings(target_cm=15, step_cm=20, drive_cm_per_s=200, half_fov_deg=35,
+                         camera_right_cm=0, width_k=1e9)
+    said = []
+    assert Approach(ex, w.look, s, say=said.append).run() == "arrived"
+    assert any("swinging" in m for m in said)
+    assert w.angle == pytest.approx(-4.0)
+    assert w.dist <= 16
