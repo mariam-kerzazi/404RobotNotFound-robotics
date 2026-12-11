@@ -97,3 +97,30 @@ def test_from_config():
     imu = BNO055.from_config({"imu": {"bus": 1, "address": 0x28}})
     assert imu.address == 0x28 and imu.bus_number == 1
     assert BNO055.from_config({}).address == 0x28
+
+
+class FlakyBus(FakeBus):
+    """Drops the next `drops` heading reads with "Remote I/O error", then answers."""
+
+    def __init__(self, drops, **kw):
+        super().__init__(**kw)
+        self.drops = drops
+
+    def read(self, reg, n):
+        if reg == 0x1A and self.drops > 0:
+            self.drops -= 1
+            raise OSError(121, "Remote I/O error")
+        return super().read(reg, n)
+
+
+def test_one_dropped_reading_is_retried(monkeypatch):
+    monkeypatch.setattr("robot.imu.time.sleep", lambda s: None)
+    imu = started(FlakyBus(drops=2, heading=30.0))
+    assert imu.read_euler() == (30.0, 5.0, -2.0)
+
+
+def test_imu_gone_for_good_still_stops(monkeypatch):
+    monkeypatch.setattr("robot.imu.time.sleep", lambda s: None)
+    imu = started(FlakyBus(drops=100))
+    with pytest.raises(IMUError, match="check the 4 wires"):
+        imu.read_euler()

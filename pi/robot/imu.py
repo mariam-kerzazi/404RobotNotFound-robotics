@@ -31,6 +31,10 @@ MODE_IMU = 0x08         # gyro + accelerometer fusion, no compass
 I2C_SLAVE = 0x0703      # Linux ioctl: "talk to this address"
 
 
+READ_TRIES = 6          # one reading, then 5 more tries...
+READ_RETRY_S = 0.1      # ...0.1 s apart: about half a second before "IMU stopped answering"
+
+
 class IMUError(Exception):
     pass
 
@@ -103,11 +107,20 @@ class BNO055:
     def read_euler(self) -> Tuple[float, float, float]:
         """(heading, roll, pitch) in degrees, as the chip gives them.
         The chip's heading grows clockwise (turning right)."""
-        try:
-            h, r, p = struct.unpack("<hhh", self.bus.read(REG_EULER, 6))
-        except OSError as e:
-            raise IMUError(f"IMU stopped answering ({e.strerror}): check the 4 wires") from e
-        return h / 16.0, r / 16.0, p / 16.0
+        # A loose wire can drop one reading ("Remote I/O error") and answer again 0.3 s later
+        # (floor test 2026-12-11 ended a mission that way). So try again for about half a
+        # second before giving up: a real disconnect still stops the robot.
+        last_error = None
+        for attempt in range(READ_TRIES):
+            try:
+                h, r, p = struct.unpack("<hhh", self.bus.read(REG_EULER, 6))
+                return h / 16.0, r / 16.0, p / 16.0
+            except OSError as e:
+                last_error = e
+                if attempt < READ_TRIES - 1:
+                    time.sleep(READ_RETRY_S)
+        raise IMUError(f"IMU stopped answering ({last_error.strerror}): "
+                       "check the 4 wires") from last_error
 
     def yaw(self) -> float:
         """Which way the robot points, in degrees, counter-clockwise positive, -180 .. +180."""
