@@ -511,3 +511,16 @@ def test_lost_right_after_a_turn_turns_back_and_finds_it(monkeypatch):
     a.say = said.append
     assert a.run() == "arrived"
     assert any("turning back" in m for m in said)
+
+
+def test_finishing_close_up_goes_by_the_ultrasonic_not_the_old_guess(monkeypatch):
+    """Floor test 2026-12-11: the camera guessed 27 cm (really 42); after a 20 cm drive the
+    bottle left the picture and the robot finished by the stale '7 cm left': 20 cm short."""
+    monkeypatch.setattr("robot.explore.time.sleep", lambda s: None)
+    monkeypatch.setattr("robot.approach.time.sleep", lambda s: None)
+    w = World(dist=42, angle=0)
+    looks = iter([bottle(width=0.19), None, None, None])    # camera: ~27 cm (closer than it is), then gone
+    ex = Explorer(w, ExploreSettings(settle_s=0), say=lambda m: None, imu=w)
+    s = ApproachSettings(target_cm=7, step_cm=20, drive_cm_per_s=200, camera_right_cm=0)
+    Approach(ex, lambda: next(looks, None), s, say=lambda m: None).run()
+    assert w.dist <= 10

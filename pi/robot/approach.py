@@ -389,8 +389,14 @@ class Approach:
                 if action == "lost" and last and last[0] == "drive" and last[1] < self.s.close_cm:
                     # Close and lined up, then it slid out of the picture (the camera sits off to
                     # the side). The ultrasonic points along the robot's centre: finish with it.
-                    self.say(f"step {step}: out of the picture at ~{last[1]:.0f} cm -> finishing by ultrasonic")
-                    self.drive(max(0.0, last[1] - self.s.target_cm))
+                    # Go by what the ultrasonic reads NOW when it's plausible, not by the estimate
+                    # from before the drive: floor test 2026-12-11, the camera guessed 27 cm (the
+                    # ultrasonic said 42), so "7 cm left" was really ~22 and it stopped 20 cm short.
+                    left = last[1]
+                    if dist is not None and 0 < dist < 2 * self.s.close_cm:
+                        left = dist
+                    self.say(f"step {step}: out of the picture at ~{left:.0f} cm -> finishing by ultrasonic")
+                    self.drive(max(0.0, left - self.s.target_cm))
                     return "arrived"
                 if action == "lost" and last_turn:
                     # Floor test 2026-12-11: a bottle at the picture's edge was gone after a
