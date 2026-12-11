@@ -117,8 +117,8 @@ idle ──start──► explore ──item seen──► approach ──arrive
   - `stopped`: end the mission with the same reason as the stop.
 - The runner passes `--item` behaviour through `pick_item()` (bottle or cup, locked per approach)
   and uses the heading change that `Approach.drive()` now returns to keep the map pose honest.
-- The light strip (UV stand-in) is on during `explore` and `approach`. *Open question: confirm
-  with the user.*
+- The light strip (UV stand-in) is on during `explore` and `approach` (user, 2026-12-11). Sanitize
+  turns it off for the arm and back on after.
 - **STOP** (panel or anything else): sets the stop flag, sends `STOP`, `LIGHT 0` and `ARMLIGHT 0`
   at once, without waiting for the mission thread. The mission ends with reason `stopped`.
 - Losing the panel does **nothing** to the mission.
@@ -307,7 +307,14 @@ Rules:
    Decide whether the feed uses `detect_all(zoom=config vision.zoom_box)` (9dc84d2): a bottle at
    ~2.45 m went from 0/10 to 10/10 sightings, but each look takes 36 ms instead of 17, so the AI
    fps halves. Measure both before choosing; people detection (safety) must keep its rate.
-5. `MissionRunner` (explore → approach → skipped sanitize) + history files. Floor test.
+5. `MissionRunner` + history files. Floor test. **Split (2026-12-11, user asked the robot session
+   to build the runner):** the robot session writes `robot/mission.py`
+   `MissionRunner(explorer, link, look, arm, config, say, should_stop, on_event)`: coverage rows →
+   bottle in path → approach → sanitize → drive back to the row → resume; items already sanitized
+   are driven around; returns `done`/`time`/`max_rows`/`stopped`/reason; `on_event(kind, detail)`
+   for phases and item results. The Interviewer runs it in robotd as the mission thread (stop
+   flag, STOP, events → history/hub, all phases `built: true`) and wires the panel. Don't start a
+   second runner.
    The cleaning rows can come from `robot/coverage.py` (e4c0a6a, not tried on the real robot
    yet): `Coverage(explorer, CoverageSettings.from_config(config), say=..., on_row_step=fn)`.
    `on_row_step()` runs ~10×/s on a row: return `"item"` for a cup/bottle in the path within
@@ -332,8 +339,8 @@ Rules:
 ## 10. Open questions
 
 - **Robot drawing** for the pose card: waiting for the user's file from another agent.
-- Light strip on during which phases? (assumed: explore + approach). `Coverage` keeps `LIGHT` on
-  for its whole run and off in `finally`.
+- ~~Light strip on during which phases?~~ explore + approach (user, 2026-12-11); off during the
+  arm's sanitize pass.
 - When does a cleaning mission end by itself: N explore rounds, a time limit, or only STOP?
   `Coverage` ends on `done`, `max_rows` or `max_minutes`; the mission could end with it.
 - ~~Power level hysteresis (step 3)~~ Built as proposed in `robot/service/real.py`: back to "ok"
