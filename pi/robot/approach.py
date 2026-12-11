@@ -49,7 +49,7 @@ class ApproachSettings:
                                    # open floor behind), creep by the camera's distance instead, at most
                                    # this far. Off (0) by default. Needs a camera fit for this bottle
                                    # (2026-12-10: within 2 cm). Floor run 2026-12-10: stopped at 20 cm.
-    camera_creep_short_cm: float = 1.0  # camera creep stops this much short of target_cm, to be safe
+    camera_creep_short_cm: float = 1.0  # camera creep stops this much short of target_cm (negative = further)
     drive_speed: float = 0.6
     drive_cm_per_s: float = 17.0
 

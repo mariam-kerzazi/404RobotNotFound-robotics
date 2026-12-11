@@ -75,7 +75,9 @@ approach:                # drive up to a cup/bottle (scripts/approach.py)
   target_cm: 7           # stop this far away (ultrasonic): the arm's poses were taught there
   arrive_margin_cm: 12   # "arrived" at target_cm + this
   final_creep_cm: 12     # then drive straight to target_cm, at most this far (0 = don't)
-  camera_creep_cm: 12    # ultrasonic missed the bottle (open floor behind): creep by the camera, 1 cm short
+  camera_creep_cm: 12    # ultrasonic missed the bottle (open floor behind): creep by the camera instead
+  camera_creep_short_cm: -2  # up close the camera reads ~3 cm short (2026-12-10: said 17-18, really 20,
+                             # and a 10 cm creep ended at 10 cm), so creep 2 cm PAST its distance
   step_cm: 20            # drive at most this far between camera looks
   centre_band: 0.15      # how close to the picture's centre counts as "ahead" (0 = centre, 1 = edge)
   half_fov_deg: 26       # degrees from the picture's centre to its edge (measured 2026-12-08: a 10 deg turn moved the bottle 0.39)
