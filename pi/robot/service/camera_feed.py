@@ -24,6 +24,8 @@ import time
 from collections import deque
 from typing import Callable, Iterator, List, Optional
 
+from robot.vision import is_cup_or_bottle
+
 log = logging.getLogger(__name__)
 
 
@@ -141,16 +143,24 @@ class CameraFeed:
 
     # ------------------------------------------------------------------ for the panel
 
+    def _shown(self, item) -> bool:
+        return item.score >= self.show_threshold
+
     def vision_message(self, frame, taken: float, people, items) -> dict:
-        """The feed's "vision" message (spec 5.2): boxes as fractions of the picture."""
+        """The feed's "vision" message (spec 5.2): boxes as fractions of the picture.
+        "items" = cups and bottles (what the robot sanitizes); "obstacles" = big soft things
+        the camera stops the robot at (bags, chairs, ...), which detect_all() mixes into items."""
         h, w = (frame.shape[:2] if frame is not None else (480, 640))
+
+        def box(i):
+            return {"kind": i.label, "box": [round(v, 3) for v in i.box], "score": round(i.score, 2),
+                    "offset": round(i.offset, 3), "width": round(i.width, 3)}
         return {
             "robot": self.robot_name, "t": round(taken, 3), "frame_w": int(w), "frame_h": int(h),
             "people": [{"box": [round(v, 3) for v in p.box], "score": round(p.score, 2),
                         "near": (p.box[3] - p.box[1]) >= self.near_height} for p in people],
-            "items": [{"kind": i.label, "box": [round(v, 3) for v in i.box], "score": round(i.score, 2),
-                       "offset": round(i.offset, 3), "width": round(i.width, 3)}
-                      for i in items if i.score >= self.show_threshold],
+            "items": [box(i) for i in items if self._shown(i) and is_cup_or_bottle(i)],
+            "obstacles": [box(i) for i in items if self._shown(i) and not is_cup_or_bottle(i)],
         }
 
     def status(self) -> dict:
@@ -158,7 +168,7 @@ class CameraFeed:
         with self._lock:
             ai = _rate(self._ai_times)
             video = _rate(self._video_times) if self._viewers else None
-            shown = sum(1 for i in self._items if i.score >= self.show_threshold)
+            shown = sum(1 for i in self._items if self._shown(i) and is_cup_or_bottle(i))
             return {"ai_fps": ai, "video_fps": video, "people_now": len(self._people),
                     "items_now": shown, "camera_error": self.error}
 

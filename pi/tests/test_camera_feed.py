@@ -123,3 +123,16 @@ def test_from_config_asks_the_ai_for_weak_sightings():
     feed = CameraFeed.from_config(load_config())
     assert feed.detector.item_threshold == 0.2
     assert feed.show_threshold == 0.4
+
+
+def test_obstacles_are_kept_apart_from_items():
+    from robot.service.camera_feed import CameraFeed
+    from robot.vision import Item
+    feed = CameraFeed(detector=None)
+    bag = Item("backpack", 0.8, (0.1, 0.3, 0.4, 0.9))
+    bottle = Item("bottle", 0.7, (0.5, 0.5, 0.55, 0.8))
+    msg = feed.vision_message(None, 1.0, [], [bag, bottle])
+    assert [i["kind"] for i in msg["items"]] == ["bottle"]
+    assert [o["kind"] for o in msg["obstacles"]] == ["backpack"]
+    feed._items = [bag, bottle]
+    assert feed.status()["items_now"] == 1                 # only what the robot sanitizes

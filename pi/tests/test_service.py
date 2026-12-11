@@ -605,7 +605,7 @@ class FakeCamera:
         self.running = False
         self.error = None
         self.people = [Person(0.9, (0.1, 0.1, 0.3, 0.9))]
-        self.items = [Item("bottle", 0.71, (0.5, 0.5, 0.55, 0.7))]
+        self.items = [Item("bottle", 0.71, (0.5, 0.5, 0.55, 0.7)), Item("chair", 0.9, (0.0, 0.2, 0.3, 1.0))]
 
     def start(self):
         self.running = True
@@ -746,6 +746,7 @@ def test_real_camera_feeds_vision_video_and_detect():
         assert list(robot.video_frames(threading.Event())) == [b"jpeg"]
         out = robot.detect()
         assert out["people"] == 1 and out["items"] == 1 and "bottle 0.71" in out["detail"]
+        assert "obstacles: chair 0.90" in out["detail"]
         assert robot.history.events()[-1]["kind"] == "detect"
         robot.camera.error = "no picture"          # camera trouble: no new mission
         with pytest.raises(CommandError) as e:

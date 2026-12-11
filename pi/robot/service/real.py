@@ -479,8 +479,12 @@ class RealRobot:
         problem = self._camera_problem()
         if problem:
             raise CommandError(503, f"camera not working: {problem}")
-        people, items, _ = self.camera.latest()
+        from robot.vision import is_cup_or_bottle
+        people, everything, _ = self.camera.latest()
+        items = [i for i in everything if is_cup_or_bottle(i)]
+        blocking = [i for i in everything if not is_cup_or_bottle(i)]
         found = ", ".join(f"{i.label} {i.score:.2f}" for i in items) or "no items"
-        detail = f"{len(people)} people, {found}"
+        detail = f"{len(people)} people, {found}" + (
+            "; obstacles: " + ", ".join(f"{i.label} {i.score:.2f}" for i in blocking) if blocking else "")
         self.history.event("detect", detail)
         return {"people": len(people), "items": len(items), "detail": detail}
