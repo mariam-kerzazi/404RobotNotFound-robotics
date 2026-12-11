@@ -154,8 +154,9 @@ you upload `robot_body` again):
 
 ## Running the robot
 
-Run from the `pi/` folder on the Pi. Only one program can use the ESP32 at a time, so stop
-`robotd.py` before running a script that drives or moves the arm.
+Run from the `pi/` folder on the Pi. Only one program can use the ESP32 and the camera at a time,
+so stop the robot program first (`systemctl --user stop robot`) before a script that drives, moves
+the arm or uses the camera.
 
 **Hardware tests, in order:**
 
@@ -200,6 +201,19 @@ python panel/panel.py                      # opens http://127.0.0.1:5050
 ```
 
 On the Pi, `python3 robotd.py` serves the feed the panel watches (port 8080).
+
+**Start at boot (Pi):** the robot program runs as a systemd *user* service, so it needs no `sudo`
+to stop or start. It boots idle: it never starts a mission by itself.
+
+```bash
+sh ~/404RobotNotFound-robotics/pi/scripts/install_service.sh   # install + start (no sudo)
+sudo loginctl enable-linger pi                                  # once: start at boot, even with nobody logged in
+systemctl --user stop robot       # before a test script: only one program can use the ESP32 and camera
+systemctl --user start robot      # afterwards
+journalctl --user -u robot -f     # its messages (also in pi/logs/robot.log)
+```
+
+While it runs it also logs the Pi's power to `pi/logs/power.csv` and counts the battery %.
 
 **Without the robot (fake mode):**
 
