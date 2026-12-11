@@ -117,7 +117,8 @@ def main(argv=None) -> int:
     robot.hub.start(mon.get("state_every_s", 0.5))
     # Switched on -> cleans by itself (only after a real boot, never on a restart; PIR lock stays on).
     from robot.service.autostart import AutoStart, AutoStartSettings
-    auto = AutoStart(robot, AutoStartSettings.from_config(config))
+    auto = AutoStart(robot, AutoStartSettings.from_config(config),
+                     marker=PI_DIR / mon.get("history_dir", "logs") / "auto_start_boot.txt")
     if not (args.fake or args.no_auto_start):
         auto.start()
     print(f"{what} '{args.name}' feed: http://{host}:{server.port}/state   (Ctrl+C to stop)")

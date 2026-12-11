@@ -8,7 +8,9 @@ cups/bottles it finds). Safety:
     (person)") and this just waits and tries again. It starts once things are quiet.
   - Anything else in the way (ESP32 not connected yet, no IMU, camera not ready, power
     critical) is also waited out, up to give_up_s; then it gives up and logs why.
-  - Once per boot. STOP / End mission in the panel work as usual.
+  - STOP in the panel (any STOP press) cancels it while it's still waiting to start.
+  - At most once per boot: it notes the boot in a small file, so if the robot program restarts
+    later in the same boot (a crash, a deploy), it never starts the robot again.
 
 Settings: config.yaml monitor.auto_start.
 """
@@ -16,6 +18,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
 
 from robot.service.server import CommandError
@@ -37,6 +40,15 @@ class AutoStartSettings:
         return cls(**{k: type(getattr(cls(), k))(v) for k, v in c.items() if hasattr(cls(), k)})
 
 
+def read_boot_id() -> Optional[str]:
+    """A different id each time the Pi boots (Linux), or None (laptop)."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
 def read_uptime_s() -> Optional[float]:
     """Seconds since the Pi booted (Linux), or None where that can't be read (laptop)."""
     try:
@@ -50,12 +62,17 @@ class AutoStart:
     def __init__(self, robot, settings: AutoStartSettings,
                  uptime: Callable[[], Optional[float]] = read_uptime_s,
                  sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 marker: Optional[Path] = None,
+                 boot_id: Callable[[], Optional[str]] = read_boot_id):
         self.robot = robot             # anything with mission_start() (RealRobot, FakeRobot)
         self.s = settings
         self.uptime = uptime
         self.sleep = sleep
         self.clock = clock
+        self.marker = marker           # file noting the boot it already ran for (None: don't keep one)
+        self.boot_id = boot_id
+        self._stops_at_start = 0
         self.stopped = threading.Event()
         self.result: Optional[str] = None   # "started <id>", "not a fresh boot", "gave up: ..."
         self._thread: Optional[threading.Thread] = None
@@ -80,6 +97,11 @@ class AutoStart:
             log.info("Auto start: the Pi has been up %s: not a fresh boot, so no mission by itself",
                      "an unknown time" if up is None else f"{up:.0f} s")
             return self.result
+        if self._already_ran_this_boot():
+            self.result = "already ran this boot"
+            log.info("Auto start: already ran (or was cancelled) since this boot: not again")
+            return self.result
+        self._stops_at_start = self._stop_count()
         wait = max(0.0, self.s.delay_s - up)
         log.info("Auto start: cleaning mission starts in about %.0f s (STOP in the panel cancels)", wait)
         if self._wait(wait):
@@ -87,6 +109,8 @@ class AutoStart:
         deadline = self.clock() + self.s.give_up_s
         last_reason = None
         while True:
+            if self._stop_pressed():
+                return self._cancelled("STOP pressed")
             try:
                 started = self.robot.mission_start()
                 self.result = f"started {started.get('mission', '')}".strip()
@@ -105,15 +129,41 @@ class AutoStart:
                 return self._cancelled()
 
     def _wait(self, seconds: float) -> bool:
-        """Sleep, but return True at once if stop() was called (robotd shutting down)."""
+        """Sleep, but return True at once if robotd is shutting down or STOP was pressed."""
         end = self.clock() + seconds
         while self.clock() < end:
-            if self.stopped.is_set():
+            if self.stopped.is_set() or self._stop_pressed():
                 return True
             self.sleep(min(0.5, end - self.clock()))
-        return self.stopped.is_set()
+        return self.stopped.is_set() or self._stop_pressed()
 
-    def _cancelled(self) -> str:
-        self.result = "cancelled"
-        log.info("Auto start: cancelled")
+    def _stop_count(self) -> int:
+        return int(getattr(self.robot, "stop_requests", 0) or 0)
+
+    def _stop_pressed(self) -> bool:
+        """True once STOP was pressed in the panel since the countdown began."""
+        return self._stop_count() != self._stops_at_start
+
+    def _already_ran_this_boot(self) -> bool:
+        """Note this boot in the marker file; True if it was already noted (robotd restarted)."""
+        if self.marker is None:
+            return False
+        boot = self.boot_id()
+        if boot is None:
+            return True                # can't tell boots apart: safer not to start it again
+        try:
+            if self.marker.exists() and self.marker.read_text().strip() == boot:
+                return True
+            self.marker.parent.mkdir(parents=True, exist_ok=True)
+            self.marker.write_text(boot + "\n")
+        except OSError as e:
+            log.warning("Auto start: can't use %s (%s): not starting", self.marker, e)
+            return True
+        return False
+
+    def _cancelled(self, why: str = "") -> str:
+        if not why and self._stop_pressed():
+            why = "STOP pressed"
+        self.result = "cancelled" + (f" ({why})" if why else "")
+        log.info("Auto start: %s", self.result)
         return self.result

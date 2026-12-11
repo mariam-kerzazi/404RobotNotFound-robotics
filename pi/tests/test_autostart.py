@@ -85,3 +85,78 @@ def test_settings_from_config():
     s = AutoStartSettings.from_config({"monitor": {"auto_start": {"enabled": True, "delay_s": "45"}}})
     assert s.enabled is True and s.delay_s == 45.0
     assert AutoStartSettings.from_config({}).enabled is False
+
+
+class StoppableRobot(Robot):
+    """Like Robot, with the stop_requests count RealRobot/FakeRobot keep."""
+    def __init__(self, refusals=()):
+        super().__init__(refusals)
+        self.stop_requests = 0
+    def stop(self):
+        self.stop_requests += 1
+
+
+def test_stop_during_the_countdown_cancels_it():
+    r, c = StoppableRobot(), Clock()
+    real_sleep = c.sleep
+    def sleep(s):                       # someone presses STOP 20 s into the 60 s countdown
+        real_sleep(s)
+        if 20 <= c.t < 20.6:
+            r.stop()
+    a = AutoStart(r, AutoStartSettings(enabled=True, delay_s=60), uptime=lambda: 0,
+                  sleep=sleep, clock=c.now)
+    assert a.run() == "cancelled (STOP pressed)"
+    assert r.calls == 0
+
+
+def test_stop_while_it_waits_for_the_pir_lock_cancels_it():
+    r, c = StoppableRobot(["robot is locked (person)"] * 100), Clock()
+    real_sleep = c.sleep
+    def sleep(s):
+        real_sleep(s)
+        if 80 <= c.t < 80.6:
+            r.stop()
+    a = AutoStart(r, AutoStartSettings(enabled=True, delay_s=60, retry_s=5), uptime=lambda: 0,
+                  sleep=sleep, clock=c.now)
+    assert a.run() == "cancelled (STOP pressed)"
+    assert r.calls < 10
+
+
+def test_a_stop_before_it_began_does_not_count():
+    r, c = StoppableRobot(), Clock()
+    r.stop()                            # pressed before robotd's auto start even looked
+    assert auto(r, uptime=0, clock=c).run().startswith("started")
+
+
+def test_with_the_fake_robot_stop_cancels_it(tmp_path):
+    from robot.service.fake import FakeRobot
+    robot = FakeRobot("robot1", tmp_path, person_every_s=None, still=True)
+    c = Clock()
+    real_sleep = c.sleep
+    def sleep(s):
+        real_sleep(s)
+        if 10 <= c.t < 10.6:
+            try:
+                robot.stop()            # counts the press; the unstarted fake then says "not connected"
+            except CommandError:
+                pass
+    a = AutoStart(robot, AutoStartSettings(enabled=True, delay_s=60), uptime=lambda: 0,
+                  sleep=sleep, clock=c.now)
+    assert a.run() == "cancelled (STOP pressed)"
+
+
+def test_only_once_per_boot(tmp_path):
+    marker = tmp_path / "auto_start_boot.txt"
+    first = Robot()
+    a = AutoStart(first, AutoStartSettings(enabled=True, delay_s=0), uptime=lambda: 30,
+                  sleep=Clock().sleep, clock=Clock().now, marker=marker, boot_id=lambda: "boot-A")
+    assert a.run().startswith("started")
+    again = Robot()                     # robotd restarted (crash, deploy) in the same boot
+    b = AutoStart(again, AutoStartSettings(enabled=True, delay_s=0), uptime=lambda: 90,
+                  sleep=Clock().sleep, clock=Clock().now, marker=marker, boot_id=lambda: "boot-A")
+    assert b.run() == "already ran this boot"
+    assert again.calls == 0
+    nxt = Robot()                       # the next power-on is a new boot
+    n = AutoStart(nxt, AutoStartSettings(enabled=True, delay_s=0), uptime=lambda: 30,
+                  sleep=Clock().sleep, clock=Clock().now, marker=marker, boot_id=lambda: "boot-B")
+    assert n.run().startswith("started")
