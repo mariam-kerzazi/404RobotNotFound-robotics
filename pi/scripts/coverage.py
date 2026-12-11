@@ -47,6 +47,7 @@ def main() -> int:
     p.add_argument("--lane-cm", type=float)
     p.add_argument("--on-item", choices=["around", "stop"], default="around")
     p.add_argument("--no-camera", action="store_true")
+    p.add_argument("--no-light", action="store_true", help="leave the light bar off (testing)")
     p.add_argument("--pir-off", action="store_true")
     p.add_argument("--yes", action="store_true")
     args = p.parse_args()
@@ -62,6 +63,8 @@ def main() -> int:
         cs.max_minutes = args.max_minutes
     if args.lane_cm:
         cs.lane_cm = args.lane_cm
+    if args.no_light:
+        cs.light_level = 0
     a = ApproachSettings.from_config(config)
 
     if not args.yes and input("Robot ON THE FLOOR, area clear, arm in park? Type y: ").strip().lower() != "y":
