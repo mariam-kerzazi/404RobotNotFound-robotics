@@ -45,6 +45,11 @@ class ApproachSettings:
                                    # ultrasonic, at most this far. Off (0) by default. The sanitize arm
                                    # needs the robot ~10 cm from the bottle, but "arrived" can be
                                    # target_cm + arrive_margin_cm away (2026-12-09: 17 cm for a 10 cm target).
+    camera_creep_cm: float = 0.0   # > 0: when the ultrasonic MISSED the bottle (reads far past it, e.g.
+                                   # open floor behind), creep by the camera's distance instead, at most
+                                   # this far. Off (0) by default. Needs a camera fit for this bottle
+                                   # (2026-12-10: within 2 cm). Floor run 2026-12-10: stopped at 20 cm.
+    camera_creep_short_cm: float = 1.0  # camera creep stops this much short of target_cm, to be safe
     drive_speed: float = 0.6
     drive_cm_per_s: float = 17.0
 
@@ -193,17 +198,39 @@ def plan(item, distance_cm: Optional[float], s: ApproachSettings) -> Tuple[str, 
 
 
 def creep_cm(item, ultrasonic_cm: Optional[float], s: ApproachSettings) -> float:
-    """After "arrived": how far to creep straight ahead to get to target_cm. 0 = don't.
+    """After "arrived": how far to creep straight ahead to get to target_cm. 0 = don't."""
+    return final_creep(item, ultrasonic_cm, s)[0]
 
-    Only when the ultrasonic is hitting the item (it reads about what the camera guesses):
-    if its beam slipped past a narrow bottle to the wall behind, creeping "to the wall"
-    would push the robot into the bottle. Never more than final_creep_cm."""
-    if s.final_creep_cm <= 0 or item is None or not ultrasonic_sees_it(item, ultrasonic_cm, s):
-        return 0.0
-    gap = ultrasonic_cm - s.target_cm
+
+def final_creep(item, ultrasonic_cm: Optional[float], s: ApproachSettings) -> Tuple[float, str]:
+    """After "arrived": (cm to creep straight ahead, what measured it). (0, "") = don't.
+
+    1. The ultrasonic is hitting the item (it reads about what the camera guesses): creep by
+       the ultrasonic, at most final_creep_cm.
+    2. The ultrasonic reads FURTHER than the camera: its beam slipped past the bottle (to the
+       wall, or open floor). Creeping "to the wall" would push the robot into the bottle, so
+       instead, if camera_creep_cm is on, creep by the camera's distance, a little short,
+       at most camera_creep_cm. Only when the bottle is centred and whole in the picture.
+    3. The ultrasonic reads CLOSER than the camera: something else is in front. Don't creep.
+    """
+    if s.final_creep_cm <= 0 or item is None:
+        return 0.0, ""
+    if ultrasonic_sees_it(item, ultrasonic_cm, s):
+        gap = ultrasonic_cm - s.target_cm
+        if gap < 1.0:
+            return 0.0, ""      # already there
+        return round(min(gap, s.final_creep_cm), 1), "ultrasonic"
+    if s.camera_creep_cm <= 0 or cut_off(item):
+        return 0.0, ""
+    cam = camera_distance(item, s)
+    if ultrasonic_cm is not None and 0 < ultrasonic_cm < cam:
+        return 0.0, ""          # something closer than the bottle is in the way
+    if abs(item.offset - wanted_offset(cam, s)) > s.centre_band:
+        return 0.0, ""          # not straight ahead: creeping straight would miss or hit it
+    gap = cam - s.target_cm - s.camera_creep_short_cm
     if gap < 1.0:
-        return 0.0      # already there
-    return round(min(gap, s.final_creep_cm), 1)
+        return 0.0, ""
+    return round(min(gap, s.camera_creep_cm), 1), "camera"
 
 
 class Approach:
@@ -288,9 +315,10 @@ class Approach:
                 self.say(f"step {step}: camera {seen} | ultrasonic {dist:.0f} cm -> {action}"
                          + (f" {amount:+.0f}" if action in ("turn", "drive") else ""))
                 if action == "arrived":
-                    extra = creep_cm(item, dist, self.s)
+                    extra, by = final_creep(item, dist, self.s)
                     if extra > 0:
-                        self.say(f"         creeping the last {extra:.0f} cm straight (ultrasonic stops it)")
+                        self.say(f"         creeping the last {extra:.0f} cm straight, measured by the {by}"
+                                 " (the ultrasonic can still stop it early)")
                         self.drive(extra)
                 if action in ("arrived", "lost"):
                     return action

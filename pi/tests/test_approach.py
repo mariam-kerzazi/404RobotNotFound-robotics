@@ -1,7 +1,7 @@
 """Tests for driving up to a cup/bottle. No hardware: a pretend robot and camera."""
 import pytest
 
-from robot.approach import (Approach, ApproachSettings, best_distance, camera_distance, creep_cm,
+from robot.approach import (Approach, ApproachSettings, best_distance, camera_distance, creep_cm, final_creep,
                             pick_item, plan, steady_weak_sighting, swinging,
                             ultrasonic_sees_it, wanted_offset)
 from robot.explore import ExploreSettings, Explorer
@@ -355,3 +355,47 @@ def test_run_with_creep_ends_at_target(monkeypatch):
     a = Approach(ex, lambda: sized(w.dist), s, say=lambda m: None)
     assert a.run() == "arrived"
     assert 8 <= w.dist <= 10 and w.vx == 0                  # crept from 14 to ~10, wheels stopped
+
+
+# --- camera creep: the ultrasonic missed the bottle (open floor behind) ------------
+
+def near(dist_cm, offset=0.0):
+    """A bottle the camera guesses is dist_cm away with width_k=10 (box fits in the picture)."""
+    return bottle(offset=offset, width=10 / dist_cm)
+
+
+CAM_CREEP = ApproachSettings(target_cm=7, camera_right_cm=0, width_k=10, width_c=0,
+                             final_creep_cm=12, camera_creep_cm=12, camera_creep_short_cm=1)
+
+
+def test_camera_creep_is_off_by_default():
+    assert final_creep(near(18), 118, ApproachSettings(target_cm=7, camera_right_cm=0, width_k=10, width_c=0, final_creep_cm=12)) == (0.0, "")
+
+
+def test_camera_creep_when_the_ultrasonic_reads_far_past_the_bottle():
+    # floor run 2026-12-10: camera ~18 cm, ultrasonic 118 cm (open floor), stopped at 20 cm
+    assert final_creep(near(18), 118, CAM_CREEP) == (10.0, "camera")   # 18 - 7 - 1 short
+    assert final_creep(near(18), None, CAM_CREEP) == (10.0, "camera")  # no echo at all
+
+
+def test_camera_creep_is_capped():
+    s = ApproachSettings(target_cm=7, camera_right_cm=0, width_k=10, width_c=0,
+                         final_creep_cm=12, camera_creep_cm=5)
+    assert final_creep(near(18), 118, s) == (5.0, "camera")
+
+
+def test_no_camera_creep_when_something_closer_is_in_the_way():
+    assert final_creep(near(18), 12, CAM_CREEP) == (0.0, "")   # ultrasonic says 12, camera 18
+
+
+def test_no_camera_creep_when_the_bottle_is_off_to_the_side():
+    assert final_creep(near(18, offset=0.4), 118, CAM_CREEP) == (0.0, "")
+
+
+def test_no_camera_creep_when_the_bottle_is_cut_off_by_the_edge():
+    item = bottle(offset=-0.8, width=10 / 18)       # box from -0.3 off the left edge
+    assert final_creep(item, 118, CAM_CREEP) == (0.0, "")
+
+
+def test_ultrasonic_still_wins_when_it_sees_the_bottle():
+    assert final_creep(near(17), 17, CAM_CREEP) == (10.0, "ultrasonic")
