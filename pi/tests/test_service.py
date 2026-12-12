@@ -522,6 +522,25 @@ def test_move_ms_matches_the_esp32():
     assert move_ms((90,) * 5, (90, 30, 90, 90, 90)) == int(30 / 60 * 1000 * 1.6)
 
 
+def test_shoulder_below_60_only_sideways_and_after_the_base():
+    from robot.service.arm_track import ArmTracker, clamp_pose, move_parts
+    rest, park = (90,) * 5, (170, 50, 20, 90, 90)
+    assert clamp_pose(park) == park
+    assert clamp_pose((170, 20, 20, 90, 90))[1] == 50
+    assert clamp_pose((90, 50, 90, 90, 90))[1] == 60         # facing forward: the webcam is behind it
+    assert [p for p, _ in move_parts(rest, park)] == [(170, 60, 20, 90, 90), park]     # base first
+    assert [p for p, _ in move_parts(park, rest)] == [(170, 60, 20, 90, 90), rest]     # shoulder up first
+    assert len(move_parts(rest, (170, 60, 20, 90, 90))) == 1
+    # the real park pose must reach the ESP32 unchanged
+    link, clock = FakeArmLink(), ArmClock()
+    arm = ArmTracker(link, clock=clock)
+    ms = arm.move(park)
+    assert link.sent[-1][0] == list(park)
+    for i in range(21):
+        now = arm._now_angles(clock.t + ms / 1000.0 * i / 20)
+        assert now[1] >= 60 or now[0] >= 165
+
+
 def test_arm_tracker_move_arrive_and_new_move_mid_way():
     from robot.service.arm_track import ArmTracker
     link, clock = FakeArmLink(), ArmClock()

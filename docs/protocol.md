@@ -29,6 +29,9 @@ The Raspberry Pi 5 (brain) talks to the ESP32 (body) over **USB serial at 115200
 - Every move eases in and out, and in an `ARM` move all joints start and finish together.
 - No joint goes faster than `ARM_MAX_DEG_PER_S` (60°/s); a too-short `ms` is stretched.
 - Each joint is kept inside its limits (`ARM_MIN_DEG` / `ARM_MAX_DEG` in `config.h`); angles outside are clamped.
+- The shoulder may go below its normal 60, down to `ARM_SHOULDER_SIDE_MIN_DEG`, only while the base is turned
+  to the side (`ARM_BASE_SIDE_DEG` or more). The ESP32 does such a move in two parts by itself: base first,
+  then the shoulder; on the way out the shoulder comes up first. One `ARMDONE` at the end.
 - The servos are limp from power-on until the first `ARM`/`SERVO`. A servo can't say where it is, so the
   first move starts from the rest pose (`ARM_REST`): park the arm there before switching off and the
   start-up jump is tiny.

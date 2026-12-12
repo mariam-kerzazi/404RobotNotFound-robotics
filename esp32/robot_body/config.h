@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 // Serial link to the Raspberry Pi (see docs/protocol.md)
 // ---------------------------------------------------------------------------
-#define FIRMWARE_VERSION "0.5.0"
+#define FIRMWARE_VERSION "0.6.0"
 #define SERIAL_BAUD      115200
 #define MAX_LINE_LEN     64      // longest command line we accept
 
@@ -87,6 +87,12 @@ static const float ARM_REST[5]    = { 90, 90, 90, 90, 90 };
 // Below 60 the arm reaches the webcam and the ESP32's cables (user-tested, charged batteries).
 static const int   ARM_MIN_DEG[5] = { 10, 60, 10, 10, 10 };
 static const int   ARM_MAX_DEG[5] = { 170, 170, 170, 170, 170 };
+// With the arm turned to the side (base at ARM_BASE_SIDE_DEG or more) there's room behind it, so
+// the shoulder may lean back further, to ARM_SHOULDER_SIDE_MIN_DEG. arm.cpp keeps the order safe:
+// base to the side FIRST, then the shoulder below 60; on the way out, shoulder up to 60 first.
+// Tested on the robot 2026-12-12 at base 170: 50 is clear. Lower hasn't been tried.
+#define ARM_BASE_SIDE_DEG          165
+#define ARM_SHOULDER_SIDE_MIN_DEG  50
 #define ARM_MAX_DEG_PER_S    60      // speed cap: no joint moves faster than this
 
 #define PIR_WARMUP_MS        60000   // HC-SR501 needs about a minute after power-on

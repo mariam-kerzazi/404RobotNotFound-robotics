@@ -2,7 +2,11 @@
 # Taught with the robot console (python main.py): joint / nudge, then: pose save <name>
 # 'rest' should match ARM_REST in esp32/robot_body/config.h (the arm's start-up pose).
 rest: [90, 90, 90, 90, 90]
-park: [150, 60, 20, 90, 90]
+# Park re-taught 2026-12-12 for the re-mounted webcam (it was 150, 60, 20): the arm only covers the
+# bottom ~9 % of the picture, and the user checked it's clear of the front ultrasonic (16 cm above it,
+# off to the left). The shoulder may only go below 60 with the base turned to the side: the ESP32
+# (firmware 0.6.0) turns the base first by itself.
+park: [170, 50, 20, 90, 90]
 # Sanitize U (taught 2026-12-10, robot stopped with a 20 cm bottle 10 cm ahead, centred).
 # Order: low_left -> high_left -> top_centre -> high_right -> low_right. Claw never opens.
 # Measured: top_centre 3 cm above the cap at upper 100; 2026-12-11 raised to 115 (estimate: ~5 cm higher, ~1.5 cm further back; forearm+claw ~20 cm from the elbow); high_* 4 cm beside the top at 21 cm high;

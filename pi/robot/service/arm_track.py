@@ -6,7 +6,7 @@ each ARM command as it is sent, with the move's duration worked out the ESP32's 
 (esp32/robot_body/arm.cpp), so the panel can play the move while the real arm makes it.
 
     arm = ArmTracker(link)
-    arm.move((150, 60, 20, 90, 90), ms=0)   # sends ARM, remembers the target and duration
+    arm.move((170, 50, 20, 90, 90), ms=0)   # sends ARM, remembers the target and duration
     arm.feed()                              # {"angles", "moving", "move_ms", "pose", ...}
 
 Use it for every arm move the robot program makes (missions). Moves made by other
@@ -14,7 +14,7 @@ programs (test scripts) never happen while robotd.py holds the port.
 """
 import threading
 import time
-from typing import Callable, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 JOINTS = ("base", "shoulder", "upper", "wrist", "claw")
 
@@ -23,9 +23,14 @@ ARM_REST = (90, 90, 90, 90, 90)
 ARM_MIN_DEG = (10, 60, 10, 10, 10)   # shoulder: below 60 the arm reaches the webcam and ESP32 cables
 ARM_MAX_DEG = (170, 170, 170, 170, 170)
 ARM_MAX_DEG_PER_S = 60
-# Fallback only: pi/arm_poses.yaml is the source (taught 2026-12-09 after the shoulder change).
-# The old park (170, 90, 20, 90, 90) folds the claw onto the front ultrasonic: never use it.
-SAFE_PARK = (150, 60, 20, 90, 90)
+# With the base turned to the side the shoulder may lean back further. The ESP32 does such a move
+# in two parts: base first, then the shoulder (and the shoulder up first on the way out).
+BASE, SHOULDER = 0, 1
+ARM_BASE_SIDE_DEG = 165
+ARM_SHOULDER_SIDE_MIN_DEG = 50
+# Fallback only: pi/arm_poses.yaml is the source (re-taught 2026-12-12 for the re-mounted webcam).
+# A much older park (170, 90, 20, 90, 90) folds the claw onto the front ultrasonic: never use it.
+SAFE_PARK = (170, 50, 20, 90, 90)
 NO_DONE_GRACE_MS = 1500    # no ARMDONE this long after a move should have ended = refused
 EASE_PEAK = 1.6             # arm.cpp: the eased move peaks at about 1.6x the average speed
 
@@ -34,9 +39,39 @@ def clamp_joint(j: int, deg: float) -> float:
     return min(max(float(deg), ARM_MIN_DEG[j]), ARM_MAX_DEG[j])
 
 
+def clamp_pose(angles: Sequence[float]) -> Tuple[float, ...]:
+    """All 5 joints inside their limits. Only a sideways arm may lean its shoulder below 60."""
+    pose = [clamp_joint(j, a) for j, a in enumerate(angles)]
+    if pose[BASE] >= ARM_BASE_SIDE_DEG:
+        pose[SHOULDER] = min(max(float(angles[SHOULDER]), ARM_SHOULDER_SIDE_MIN_DEG), ARM_MAX_DEG[SHOULDER])
+    return tuple(pose)
+
+
+def move_parts(start: Sequence[float], target: Sequence[float],
+               requested_ms: int = 0) -> List[Tuple[Tuple[float, ...], int]]:
+    """The one or two parts the ESP32 does a move in: [(where it ends, ms), ...]."""
+    target = clamp_pose(target)
+    normal_min = float(ARM_MIN_DEG[SHOULDER])
+    first = None
+    if start[SHOULDER] < normal_min and target[BASE] < ARM_BASE_SIDE_DEG:
+        first = list(start)                  # leaving the side: only the shoulder comes up first
+    elif target[SHOULDER] < normal_min and start[BASE] < ARM_BASE_SIDE_DEG:
+        first = list(target)                 # going to the side: the shoulder waits at 60
+    if first is None:
+        return [(target, part_ms(start, target, requested_ms))]
+    first[SHOULDER] = normal_min
+    first = tuple(first)
+    return [(first, part_ms(start, first, requested_ms)), (target, part_ms(first, target))]
+
+
 def move_ms(start: Sequence[float], target: Sequence[float], requested_ms: int = 0) -> int:
-    """How long the ESP32 takes for this move (arm.cpp armMoveTo)."""
-    biggest = max(abs(clamp_joint(j, t) - s) for j, (s, t) in enumerate(zip(start, target)))
+    """How long the ESP32 takes for the whole move (arm.cpp armMoveTo)."""
+    return sum(ms for _, ms in move_parts(start, target, requested_ms))
+
+
+def part_ms(start: Sequence[float], target: Sequence[float], requested_ms: int = 0) -> int:
+    """How long one part takes (arm.cpp startPart)."""
+    biggest = max(abs(t - s) for s, t in zip(start, target))
     min_ms = int(biggest / ARM_MAX_DEG_PER_S * 1000.0 * EASE_PEAK)
     return max(requested_ms, min_ms, 1)
 
@@ -58,6 +93,7 @@ class ArmTracker:
         self._target: Optional[Tuple[float, ...]] = None
         self._started = 0.0
         self._ms = 0
+        self._parts: List[Tuple[Tuple[float, ...], int]] = []
         self._done_seen: Optional[Tuple[int, ...]] = None
         self._arrived = False
 
@@ -65,17 +101,24 @@ class ArmTracker:
         """Where the arm is right now, by the ESP32's own curve."""
         if self._target is None:
             return self._start
-        t = (now - self._started) * 1000.0 / self._ms
-        e = eased(t)
-        return tuple(s + (g - s) * e for s, g in zip(self._start, self._target))
+        elapsed_ms = (now - self._started) * 1000.0
+        start = self._start
+        for goal, ms in self._parts:
+            if elapsed_ms < ms:
+                e = eased(elapsed_ms / ms)
+                return tuple(s + (g - s) * e for s, g in zip(start, goal))
+            elapsed_ms -= ms
+            start = goal
+        return self._target
 
     def move(self, angles: Sequence[float], ms: int = 0) -> int:
         """Send ARM and remember it. Returns the move's duration in ms."""
-        target = tuple(clamp_joint(j, a) for j, a in enumerate(angles))
+        target = clamp_pose(angles)
         with self._lock:
             now = self._clock()
             start = self._now_angles(now)
-            duration = move_ms(start, target, ms)
+            self._parts = move_parts(start, target, ms)
+            duration = sum(part for _, part in self._parts)
             self.link.arm_move([int(round(a)) for a in target], ms)
             self._start, self._target, self._started, self._ms = start, target, now, duration
             self._done_seen = self.link.arm_angles()

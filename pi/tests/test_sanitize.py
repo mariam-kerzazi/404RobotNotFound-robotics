@@ -16,7 +16,7 @@ from sim.robot import SimClock, SimRobot
 # when someone re-teaches them.
 POSES = {
     "rest": [90, 90, 90, 90, 90],
-    "park": [150, 60, 20, 90, 90],
+    "park": [170, 50, 20, 90, 90],
     "top_centre": [90, 100, 90, 90, 90],
     "high_left": [110, 100, 90, 90, 90],
     "low_left": [120, 100, 30, 90, 90],
@@ -76,7 +76,7 @@ def test_going_down_and_sideways_turns_first_then_lowers():
 
 
 def test_into_park_shoulder_back_before_forearm_down():
-    assert joint_steps([150, 90, 90, 90, 90], POSES["park"]) == [[(SHOULDER, 60)], [(UPPER, 20)]]
+    assert joint_steps([170, 90, 90, 90, 90], POSES["park"]) == [[(SHOULDER, 50)], [(UPPER, 20)]]
 
 
 def test_nothing_to_do_when_already_there():
@@ -238,9 +238,9 @@ def test_retract_goes_up_before_the_slow_swing_home(sim_time):
     log = bot.arm_log
     before = POSES["park"]
     for i, (t, after, _, _) in enumerate(log):
-        if i > 2 and before[BASE] == 90 and after[BASE] == 150:
+        if i > 2 and before[BASE] == 90 and after[BASE] == POSES["park"][BASE]:
             assert before == [90, sanitize.TRAVEL_SHOULDER, 90, 90, 90]   # up and in first
-            assert log[i + 1][0] - t >= 60 / 20.0 - 0.01      # 60 degrees at 20 deg/s
+            assert log[i + 1][0] - t >= 80 / 20.0 - 0.01      # 80 degrees at 20 deg/s
             break
         before = list(after)
     else:
