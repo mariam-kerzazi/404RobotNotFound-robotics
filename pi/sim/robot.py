@@ -44,9 +44,10 @@ class SimSettings:
     sonar_noise_cm: float = 0.0
     drift_deg_per_m: float = 0.0           # heading creep while driving straight
     seed: int = 0
-    # Fake camera, for where a soft obstacle's bottom edge shows up in the picture (made-up but
-    # plausible numbers: the real camera's height and tilt aren't measured yet).
-    camera_height_cm: float = 10.0
+    # Fake camera, for where a soft obstacle's bottom edge shows up in the picture (the
+    # real camera, measured 2026-12-12).
+    camera_height_cm: float = 28.0
+    camera_tilt_deg: float = 16.0          # looking this far down
     camera_back_cm: float = 20.0           # the lens is this far behind the robot's front (measured 2026-12-12)
     camera_half_vfov_deg: float = 15.0     # 16:9 picture with half_fov_deg 26 across
 
@@ -228,7 +229,7 @@ class SimRobot:
                           max_cm: float) -> list:
         """Soft obstacles (bags) in view. The box spans the angles the bag covers; its bottom
         is where the floor at the bag's near side is seen by a camera camera_height_cm up,
-        looking level: the closer, the lower in the picture (1.0 = cut off by the bottom edge)."""
+        tilted down: the closer, the lower in the picture (1.0 = cut off by the bottom edge)."""
         from robot.vision import Item as SeenItem
         seen = []
         for ob in self.room.obstacles:
@@ -249,8 +250,9 @@ class SimRobot:
             x1 = ((angle + half) / half_fov_deg + 1) / 2
             if x1 <= 0 or x0 >= 1:
                 continue                   # outside the picture
-            down_deg = math.degrees(math.atan2(self.s.camera_height_cm, max(gap, 0.1)))
-            bottom = min(1.0, 0.5 + 0.5 * down_deg / self.s.camera_half_vfov_deg)
+            down_deg = math.degrees(math.atan2(self.s.camera_height_cm, max(gap, 0.1) + self.s.camera_back_cm))
+            down_deg -= self.s.camera_tilt_deg
+            bottom = max(0.0, min(1.0, 0.5 + 0.5 * down_deg / self.s.camera_half_vfov_deg))
             seen.append(SeenItem(ob.label, 0.8, (max(0.0, x0), 0.2, min(1.0, x1), bottom)))
         return seen
 

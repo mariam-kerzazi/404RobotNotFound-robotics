@@ -120,6 +120,7 @@ class ObstacleSettings:
     labels: tuple = DEFAULT_OBSTACLE_LABELS
     min_score: float = 0.6     # AI sureness needed
     bottom: float = 0.85       # close: its bottom edge is this far down the picture or lower (0 top..1 bottom)
+    arm_top: float = 1.0       # ignore boxes that start below this: that's the robot's own parked arm
     width: float = 0.7         # ...or it fills this much of the picture's width
     middle: float = 0.6        # in the path: the box reaches into the middle 60 % of the picture
 
@@ -146,6 +147,8 @@ def obstacle_in_path(items: Sequence["Item"], s: ObstacleSettings) -> Optional["
     for item in items:
         if item.label not in s.labels or item.score < s.min_score:
             continue
+        if item.box[1] >= s.arm_top:
+            continue               # the robot's own arm, at the bottom of the picture
         in_band = item.box[2] >= band_left and item.box[0] <= band_right
         close = item.bottom >= s.bottom or item.width >= s.width
         if in_band and close:

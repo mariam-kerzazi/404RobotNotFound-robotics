@@ -150,3 +150,14 @@ def test_mission_treats_a_bag_as_a_wall_and_still_sanitizes_the_bottle():
     assert runner.items_sanitized == 1
     assert ("obstacle", {"label": "backpack"}) in events
     assert all(k.label == "bottle" for k in runner.known)
+
+
+def test_the_robots_own_parked_arm_is_not_an_obstacle():
+    # 2026-12-12: the AI saw the parked arm as a "chair" at the bottom of the picture.
+    from robot.config import load_config
+    from robot.vision import Item, ObstacleSettings, obstacle_in_path
+    s = ObstacleSettings.from_config(load_config())
+    arm = Item("chair", 0.95, (0.34, 0.87, 0.71, 1.0))
+    chair = Item("chair", 0.95, (0.34, 0.20, 0.71, 0.90))
+    assert obstacle_in_path([arm], s) is None
+    assert obstacle_in_path([arm, chair], s) is chair        # a real one behind it still counts
