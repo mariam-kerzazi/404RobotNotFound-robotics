@@ -132,7 +132,7 @@ monitor:                 # live feed for the panel (robotd.py, .plans/robot-moni
   history_dir: logs      # events.jsonl + missions.jsonl go here
                          # commands need the token in secrets/panel_token (python robotd.py --make-token)
   auto_start:            # switch the robot on -> it starts cleaning + sanitizing by itself (robot/service/autostart.py)
-    enabled: true
+    enabled: false       # OFF since 2026-12-12: the upper arm servo overheated. true again once it's fixed and tested
     delay_s: 60          # after boot: PIR warm-up and time to step away
     boot_window_s: 300   # only right after a real power-on; restarting robotd never starts it moving
     retry_s: 5           # refused (someone moving near it, ESP32 not ready...): try again this often
