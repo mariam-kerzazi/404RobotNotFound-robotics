@@ -106,7 +106,7 @@ class MissionRunner:
         """Rough map position of an item seen cm ahead of the robot's front."""
         p = self.ex.pose
         forward = cm + self.ms.front_cm
-        left = item_sideways_cm(item.offset, cm, self.a.half_fov_deg,
+        left = item_sideways_cm(item.offset, cm + self.a.camera_back_cm, self.a.half_fov_deg,
                                 self.a.camera_right_cm, self.a.camera_yaw_deg)
         h = math.radians(p.heading)
         return (p.x + forward * math.cos(h) - left * math.sin(h),

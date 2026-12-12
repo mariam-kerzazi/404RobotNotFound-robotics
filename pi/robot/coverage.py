@@ -41,7 +41,8 @@ log = logging.getLogger(__name__)
 def item_sideways_cm(offset: float, distance_cm: float, half_fov_deg: float,
                      camera_right_cm: float, camera_yaw_deg: float) -> float:
     """How far left (+) or right (-) of the robot's centre line an item is, from where it
-    shows up in the picture (offset -1..1) and how far away it is. The inverse of
+    shows up in the picture (offset -1..1) and how far from the camera's LENS it is (so add
+    camera_back_cm to an ultrasonic distance). The inverse of
     robot.approach.wanted_offset(): a camera right of centre and turned a little."""
     deg = -offset * half_fov_deg + camera_yaw_deg
     return distance_cm * math.tan(math.radians(deg)) - camera_right_cm
@@ -55,7 +56,7 @@ def in_path(offset: float, distance_cm: float, approach_settings, max_ahead_cm: 
     a = approach_settings
     if distance_cm > max_ahead_cm:
         return False
-    side = item_sideways_cm(offset, distance_cm, a.half_fov_deg, a.camera_right_cm, a.camera_yaw_deg)
+    side = item_sideways_cm(offset, distance_cm + a.camera_back_cm, a.half_fov_deg, a.camera_right_cm, a.camera_yaw_deg)
     return abs(side) <= half_width_cm
 
 

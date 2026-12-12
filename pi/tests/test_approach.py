@@ -5,7 +5,7 @@ import pytest
 
 from robot.approach import (Approach, ApproachSettings, aim_deg, best_distance, camera_distance, creep_cm,
                             final_creep, pick_item, plan, sideways_miss_cm, steady_weak_sighting, swinging,
-                            ultrasonic_sees_it, wanted_offset)
+                            ultrasonic_sees_it, wanted_offset, robot_turn_deg)
 from robot.explore import ExploreSettings, Explorer
 from robot.vision import Item
 
@@ -424,6 +424,17 @@ def test_sideways_miss_in_cm():
     s = ApproachSettings(camera_right_cm=8, half_fov_deg=26)      # off-centre camera: same answer
     ahead = bottle(offset=wanted_offset(40 + s.item_radius_cm, s))
     assert sideways_miss_cm(ahead, 40, s) == pytest.approx(0, abs=0.01)
+
+
+def test_lens_behind_the_ultrasonic_and_the_turning_centre():
+    # Like the robot since 2026-12-12: lens 20 cm behind the ultrasonic, 8 cm behind the turning centre.
+    s = ApproachSettings(half_fov_deg=26, camera_right_cm=0, camera_yaw_deg=0, item_radius_cm=0,
+                         camera_back_cm=20, camera_ahead_cm=-8)
+    # A bottle 30 cm from the ultrasonic, 10 cm left: the lens sees it 50 cm away.
+    seen = bottle(offset=-math.degrees(math.atan2(10, 50)) / 26)
+    assert sideways_miss_cm(seen, 30, s) == pytest.approx(10, abs=0.01)
+    # The robot turns about a point 42 cm from it, so it must turn MORE than the camera's angle.
+    assert robot_turn_deg(seen.offset, 30, s) == pytest.approx(math.degrees(math.atan2(10, 42)), abs=0.01)
 
 
 def test_small_miss_drives_on():

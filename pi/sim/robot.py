@@ -47,6 +47,7 @@ class SimSettings:
     # Fake camera, for where a soft obstacle's bottom edge shows up in the picture (made-up but
     # plausible numbers: the real camera's height and tilt aren't measured yet).
     camera_height_cm: float = 10.0
+    camera_back_cm: float = 20.0           # the lens is this far behind the robot's front (measured 2026-12-12)
     camera_half_vfov_deg: float = 15.0     # 16:9 picture with half_fov_deg 26 across
 
 
@@ -192,7 +193,7 @@ class SimRobot:
     def camera_items(self, half_fov_deg: float = 26.0, width_k: float = 8.26, width_c: float = -21.3,
                      max_cm: float = 200.0, min_gap_cm: float = 12.0) -> list:
         """Fake camera + AI: the cups/bottles in view, as boxes like robot.vision.Item.
-        The camera sits in the middle of the robot's front, looking straight ahead (so use
+        The camera sits camera_back_cm behind the middle of the robot's front, looking straight ahead (so use
         camera_right_cm 0 and camera_yaw_deg 0 with it). Box width follows the same rule the
         real code reads distance with: width = width_k / (gap - width_c). Closer than
         min_gap_cm only the cap shows, and the real AI doesn't find it: neither does this."""
@@ -213,7 +214,7 @@ class SimRobot:
             bearing = math.degrees(math.atan2(dy, dx))
             if self.room.ray(cx, cy, bearing, math.hypot(dx, dy), hit_items=False) < math.hypot(dx, dy) - it.radius:
                 continue
-            offset = -math.degrees(math.atan2(left, forward)) / half_fov_deg
+            offset = -math.degrees(math.atan2(left, forward + self.s.camera_back_cm)) / half_fov_deg
             width = width_k / max(gap - width_c, 1.0)
             centre = (offset + 1) / 2
             x0, x1 = centre - width / 2, centre + width / 2

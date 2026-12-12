@@ -45,7 +45,10 @@ class ApproachSettings:
     max_steps: int = 20            # give up after this many looks
     camera_right_cm: float = 8.0   # the webcam sits this far right of the robot's centre line
     camera_yaw_deg: float = 0.0    # the webcam is turned this far (negative = to the right)
-    camera_ahead_cm: float = 0.0   # the webcam is this far ahead of the point the robot turns about.
+    camera_back_cm: float = 0.0    # the webcam's lens is this far BEHIND the front ultrasonic. Distances to
+                                   # an item are from the ultrasonic; the camera sees it from this much further.
+    camera_ahead_cm: float = 0.0   # the webcam is this far ahead of the point the robot turns about
+                                   # (negative = behind it).
                                    # Close up, a turn then moves the item across the picture MORE than
                                    # the turn (at 39 cm, 40 % more): turns aimed by the camera's angle
                                    # overshoot and swing left-right (sim + floor 2026-12-10).
@@ -179,20 +182,20 @@ def wanted_offset(distance_cm: float, s: ApproachSettings) -> float:
     The camera sits camera_right_cm to the right, so such an item looks a bit LEFT (negative),
     more so the closer it is. A camera turned right (camera_yaw_deg < 0) shifts it left too,
     the same amount at every distance."""
-    deg = math.degrees(math.atan2(s.camera_right_cm, max(distance_cm, 1.0))) - s.camera_yaw_deg
+    from_lens = max(distance_cm, 1.0) + s.camera_back_cm
+    deg = math.degrees(math.atan2(s.camera_right_cm, from_lens)) - s.camera_yaw_deg
     return max(-1.0, min(1.0, -deg / s.half_fov_deg))
 
 
 def robot_turn_deg(error: float, distance_cm: float, s: ApproachSettings) -> float:
     """How far to turn the ROBOT (CCW +) so its centre points at the item, from the item's
-    offset error in the picture. The camera's own angle to it is -error * half_fov_deg; the
-    robot turns about a point camera_ahead_cm behind the camera, so it needs a bit less."""
+    offset error in the picture. The camera's own angle to it is -error * half_fov_deg. The
+    robot turns about another point: if that's behind the camera it needs a bit less, if it's
+    ahead of the camera (camera_ahead_cm negative) a bit more."""
     cam_deg = -error * s.half_fov_deg
-    if s.camera_ahead_cm <= 0:
-        return cam_deg
-    d = max(distance_cm, 1.0)
+    d = max(distance_cm, 1.0) + s.camera_back_cm          # from the lens
     sideways = d * math.tan(math.radians(cam_deg))
-    return math.degrees(math.atan2(sideways, d + s.camera_ahead_cm))
+    return math.degrees(math.atan2(sideways, max(d + s.camera_ahead_cm, 1.0)))
 
 
 def sideways_miss_cm(item, distance_cm: float, s: ApproachSettings) -> float:
@@ -200,7 +203,8 @@ def sideways_miss_cm(item, distance_cm: float, s: ApproachSettings) -> float:
     straight on doesn't change this, so it's also how far beside the robot's middle the item
     will be when the robot gets there.
     distance_cm is to the item's front (ultrasonic); its middle is item_radius_cm further."""
-    return item_sideways_cm(item.offset, max(distance_cm, 1.0) + s.item_radius_cm, s.half_fov_deg,
+    from_lens = max(distance_cm, 1.0) + s.item_radius_cm + s.camera_back_cm
+    return item_sideways_cm(item.offset, from_lens, s.half_fov_deg,
                             s.camera_right_cm, s.camera_yaw_deg)
 
 
