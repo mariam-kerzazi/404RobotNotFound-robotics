@@ -32,3 +32,15 @@ def test_poses_file_round_trip(tmp_path):
     assert load_poses(path)["reach"] == [90, 40, 130, 90, 60]
     with pytest.raises(ValueError):
         save_pose("bad name!", [90] * 5, path)
+
+
+def test_firmware_start_pose_is_park():
+    """After a restart the ESP32 snaps the arm to ARM_START: it must be the pose every run ends in."""
+    import re
+    from pathlib import Path
+    from robot.arm_poses import load_poses
+    from robot.service.arm_track import ARM_START, SAFE_PARK
+    config_h = Path(__file__).resolve().parents[2] / "esp32" / "robot_body" / "config.h"
+    numbers = re.search(r"ARM_START\[5\]\s*=\s*\{([^}]*)\}", config_h.read_text(encoding="utf-8")).group(1)
+    start = [int(n) for n in numbers.split(",")]
+    assert start == list(load_poses()["park"]) == list(ARM_START) == list(SAFE_PARK)

@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 // Serial link to the Raspberry Pi (see docs/protocol.md)
 // ---------------------------------------------------------------------------
-#define FIRMWARE_VERSION "0.6.0"
+#define FIRMWARE_VERSION "0.6.1"
 #define SERIAL_BAUD      115200
 #define MAX_LINE_LEN     64      // longest command line we accept
 
@@ -79,9 +79,10 @@ static const bool WHEEL_INVERT[WHEEL_COUNT] = { false, false, false, false };
 #define ARM_CLAW_PIN         4       // joint 4: claw
 
 // Order: base, shoulder, upper arm, wrist, claw.
-// Rest pose: where the arm sits at start-up. 90 everywhere is where test_06 left it.
-// Change these once you've taught a better rest pose (see the console's "pose" commands).
-static const float ARM_REST[5]    = { 90, 90, 90, 90, 90 };
+// Start pose: where the arm is when it wakes up limp. A servo can't tell us, so the first move snaps
+// every joint here at full speed. Every run ends in park, so it's park: keep it the same as 'park' in
+// pi/arm_poses.yaml (it was all 90 until 2026-12-13, which threw a parked arm up and out).
+static const float ARM_START[5]   = { 170, 70, 20, 90, 90 };
 // Limits keep the servos off their hard end stops. Narrow them if a joint hits the robot.
 // Shoulder: the new MG90S (2026-12-09) tips the arm BACK below 90 and FORWARD above 90.
 // Below 60 the arm reaches the webcam and the ESP32's cables (user-tested, charged batteries).

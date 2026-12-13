@@ -1,19 +1,24 @@
 # Arm poses: [base, shoulder, upper arm, wrist, claw] in degrees.
 # Taught with the robot console (python main.py): joint / nudge, then: pose save <name>
-# 'rest' should match ARM_REST in esp32/robot_body/config.h (the arm's start-up pose).
+# 'park' must match ARM_START in esp32/robot_body/config.h (where the arm is when it wakes up limp).
 rest: [90, 90, 90, 90, 90]
 # Park re-taught 2026-12-12 for the re-mounted webcam (it was 150, 60, 20): the arm only covers the
 # bottom ~9 % of the picture, and the user checked it's clear of the front ultrasonic (16 cm above it,
 # off to the left). The shoulder may only go below 60 with the base turned to the side: the ESP32
 # (firmware 0.6.0) turns the base first by itself.
-park: [170, 50, 20, 90, 90]
-# Sanitize U (taught 2026-12-10, robot stopped with a 20 cm bottle 10 cm ahead, centred).
-# Order: low_left -> high_left -> top_centre -> high_right -> low_right. Claw never opens.
-# Measured: top_centre 3 cm above the cap at upper 100; 2026-12-11 raised to 115 (estimate: ~5 cm higher, ~1.5 cm further back; forearm+claw ~20 cm from the elbow); high_* 4 cm beside the top at 21 cm high;
-# low_* 6 cm beside the bottle at 10 cm high. Move between them one joint at a time
-# (upper first when going up, base first when going sideways).
-top_centre: [90, 100, 115, 90, 90]
-high_left: [110, 100, 90, 90, 90]
-low_left: [120, 100, 30, 90, 90]
-high_right: [70, 100, 90, 90, 90]
-low_right: [60, 100, 30, 90, 90]
+# Shoulder 50 -> 70 with the new upper arm servo (2026-12-12): at 50 the arm pressed on itself.
+park: [170, 70, 20, 90, 90]
+# Sanitize path: a RECTANGLE around the bottle, seen from the robot (user, 2026-12-12; it was a U that cut
+# the top corners ~4 cm from the bottle). Robot stopped 7 cm from a 20 cm bottle, centred.
+# Order: top_centre -> high_left (top corner) -> low_left, back up, then the same on the right.
+# The base stays put between a high and a low pose, so the claw goes straight down. Claw never opens.
+# Shoulder 90 (straight up) and forearm never above 90 since 2026-12-13: reaching forward (105) with the
+# forearm at 115 overloaded the upper arm servo. Run on the robot that day with the claw OFF: no sinking.
+# With the claw ON the forearm still sinks: it needs a stronger servo or a rubber band first.
+# NOT MEASURED YET at these angles: height over the 20 cm bottle and reach. Measure before using a bottle.
+# Sides: base 125 / 55 (was 120 / 60) for a bit more room beside the bottle.
+top_centre: [90, 90, 90, 90, 90]
+high_left: [125, 90, 90, 90, 90]
+low_left: [125, 90, 30, 90, 90]
+high_right: [55, 90, 90, 90, 90]
+low_right: [55, 90, 30, 90, 90]

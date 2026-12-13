@@ -35,9 +35,9 @@ class Arm:
     # ---------------------------------------------------------------- state
 
     def angles(self) -> List[int]:
-        """Where the arm is: after the last finished move, else the rest pose (where it starts)."""
+        """Where the arm is: after the last finished move, else park (where it starts)."""
         a = self.link.arm_angles()
-        return list(a) if a is not None else list(self.poses.get("rest", [90] * 5))
+        return list(a) if a is not None else list(self.poses.get("park", [170, 70, 20, 90, 90]))
 
     # ---------------------------------------------------------------- moves
 

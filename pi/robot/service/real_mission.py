@@ -78,7 +78,7 @@ class TrackedArm:
 
     def angles(self) -> List[int]:
         a = self.link.arm_angles()
-        return list(a) if a is not None else list(self.poses.get("rest", [90] * 5))
+        return list(a) if a is not None else list(self.poses.get("park", [170, 70, 20, 90, 90]))
 
     def go(self, angles, ms: int = 0, timeout: Optional[float] = None) -> bool:
         self.link.last_error = None

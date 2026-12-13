@@ -53,9 +53,9 @@ The golden rule: if anything looks wrong, press **STOP**.
 6. **Mark the battery as full** if you just put in a charged pack (see section 4, "Battery").
 
 > **Arm warning.** After the ESP32 restarts, the servos are limp. The first arm move snaps
-> every joint to 90 degrees before it goes anywhere. The mission's first move is "go to park",
-> so this happens right after Start cleaning. **Hold the arm** for that first move. Always park
-> the arm before power-off, so the jump is small next time.
+> every joint to park at full speed. The mission's first move is "go to park", so this happens
+> right after Start cleaning. **Fold the arm into park by hand** before that, and the jump is
+> small. Hands clear: a limp arm that has sagged still jumps.
 
 ### What "good" looks like on the panel
 
@@ -178,7 +178,7 @@ the Pi has measured at least one full-to-dead run on a pack.
 | **Claw hits the bottle** during the U | Robot stopped too close or off-centre, or the webcam was bumped | Press STOP. Check the webcam is not bent or moved. If it moved, the camera numbers in `pi/config.yaml` (approach section) must be measured again: ask the person who built it |
 | Robot drives into a bag or coat | The ultrasonic misses soft objects | Remove soft objects from the area |
 | A test script fails: serial port busy, or camera busy | `robotd` holds the ESP32 serial port and the camera | `systemctl --user stop robot`, run the script, then `systemctl --user start robot` |
-| Arm jumps hard on the first move | The ESP32 restarted: the first move snaps all joints to 90 | Hold the arm for the first move. Park the arm before power-off |
+| Arm jumps hard on the first move | The ESP32 restarted: the first move snaps all joints to park | Fold the arm into park by hand before the first move. Park the arm before power-off |
 
 Useful commands on the Pi:
 

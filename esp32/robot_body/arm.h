@@ -11,8 +11,8 @@
 //   (see ARM_BASE_SIDE_DEG). A move that needs both is done in two parts, in the safe order,
 //   with one ARMDONE at the end.
 // - Servos stay limp (no pulses) until the first move. Their first pulse snaps
-//   them to ARM_REST, because a servo can't tell us where it is. So park the arm
-//   in the rest pose before switching off, and the start-up snap is tiny.
+//   them to ARM_START (park), because a servo can't tell us where it is. So park the arm
+//   before switching off, and the start-up snap is tiny.
 #pragma once
 #include <stdint.h>
 

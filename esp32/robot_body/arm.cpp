@@ -35,7 +35,7 @@ static void writeJoint(int j, float deg) {
 
 static void attachAll() {
   for (int j = 0; j < ARM_JOINTS; j++) {
-    nowDeg[j] = ARM_REST[j];        // best guess of where it is: the rest pose
+    nowDeg[j] = ARM_START[j];        // best guess of where it is: park
     ledcAttach(PINS[j], 50, 14);
     writeJoint(j, nowDeg[j]);
   }
@@ -47,7 +47,7 @@ void armBegin() {
   for (int j = 0; j < ARM_JOINTS; j++) {
     pinMode(PINS[j], OUTPUT);
     digitalWrite(PINS[j], LOW);
-    nowDeg[j] = targetDeg[j] = ARM_REST[j];
+    nowDeg[j] = targetDeg[j] = ARM_START[j];
   }
 }
 

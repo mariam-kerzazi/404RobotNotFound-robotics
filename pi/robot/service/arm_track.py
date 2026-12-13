@@ -19,7 +19,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 JOINTS = ("base", "shoulder", "upper", "wrist", "claw")
 
 # esp32/robot_body/config.h
-ARM_REST = (90, 90, 90, 90, 90)
+ARM_START = (170, 70, 20, 90, 90)      # where the ESP32 thinks the arm is after it starts: park
 ARM_MIN_DEG = (10, 60, 10, 10, 10)   # shoulder: below 60 the arm reaches the webcam and ESP32 cables
 ARM_MAX_DEG = (170, 170, 170, 170, 170)
 ARM_MAX_DEG_PER_S = 60
@@ -30,7 +30,7 @@ ARM_BASE_SIDE_DEG = 165
 ARM_SHOULDER_SIDE_MIN_DEG = 50
 # Fallback only: pi/arm_poses.yaml is the source (re-taught 2026-12-12 for the re-mounted webcam).
 # A much older park (170, 90, 20, 90, 90) folds the claw onto the front ultrasonic: never use it.
-SAFE_PARK = (170, 50, 20, 90, 90)
+SAFE_PARK = (170, 70, 20, 90, 90)
 NO_DONE_GRACE_MS = 1500    # no ARMDONE this long after a move should have ended = refused
 EASE_PEAK = 1.6             # arm.cpp: the eased move peaks at about 1.6x the average speed
 
@@ -89,7 +89,7 @@ class ArmTracker:
         self.poses = poses or {}
         self._clock = clock
         self._lock = threading.Lock()
-        self._start: Tuple[float, ...] = ARM_REST       # where the ESP32 thinks the arm is at boot
+        self._start: Tuple[float, ...] = ARM_START       # where the ESP32 thinks the arm is at boot
         self._target: Optional[Tuple[float, ...]] = None
         self._started = 0.0
         self._ms = 0
@@ -148,7 +148,7 @@ class ArmTracker:
                 if new_done:
                     self._done_seen = done
             if self._target is None:
-                if done is None and self._start == ARM_REST and not self._started:
+                if done is None and self._start == ARM_START and not self._started:
                     return {"angles": None, "moving": None, "move_ms": None, "pose": None,
                             "source": "commanded"}
                 angles = tuple(int(round(a)) for a in (done if done is not None else self._start))

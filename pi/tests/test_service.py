@@ -546,6 +546,7 @@ def test_arm_tracker_move_arrive_and_new_move_mid_way():
     link, clock = FakeArmLink(), ArmClock()
     arm = ArmTracker(link, poses={"park": (170, 90, 20, 90, 90)}, clock=clock)
     assert arm.feed()["angles"] is None                     # nothing commanded or reported yet
+    arm._start = (90.0,) * 5                                # say it's at rest, not in park
     ms = arm.move((170, 90, 20, 90, 90))
     f = arm.feed()
     assert f["moving"] is True and f["move_ms"] == ms and f["pose"] == "park"

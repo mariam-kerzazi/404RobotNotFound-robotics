@@ -33,7 +33,7 @@ The Raspberry Pi 5 (brain) talks to the ESP32 (body) over **USB serial at 115200
   to the side (`ARM_BASE_SIDE_DEG` or more). The ESP32 does such a move in two parts by itself: base first,
   then the shoulder; on the way out the shoulder comes up first. One `ARMDONE` at the end.
 - The servos are limp from power-on until the first `ARM`/`SERVO`. A servo can't say where it is, so the
-  first move starts from the rest pose (`ARM_REST`): park the arm there before switching off and the
+  first move starts from park (`ARM_START`): park the arm there before switching off and the
   start-up jump is tiny.
 
 ### MOVE directions (robot's point of view)
@@ -95,5 +95,5 @@ MOVE 0.00 0.00 0.00    hold still (same as STOP, but counts as a fresh MOVE)
   doesn't). Wait for `READY` before sending commands. If `READY` never arrives, send `PING` and
   accept a `PONG` instead.
 - If the ESP32 did restart (for example after the Pi lost power), the servos are limp and the first
-  arm command snaps every joint to `ARM_REST` (all 90) first: hold the arm for that move.
+  arm command snaps every joint to `ARM_START` (park) first: leave the arm folded in park, or hold it there, for that move.
 - Treat the link as **dead** if nothing at all (not even `DIST`) has arrived for 500 ms.

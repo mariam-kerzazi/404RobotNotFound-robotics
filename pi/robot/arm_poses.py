@@ -15,7 +15,7 @@ POSES_FILE = PI_DIR / "arm_poses.yaml"
 HEADER = (
     "# Arm poses: [base, shoulder, upper arm, wrist, claw] in degrees.\n"
     "# Taught with the robot console (python main.py): joint / nudge, then: pose save <name>\n"
-    "# 'rest' should match ARM_REST in esp32/robot_body/config.h (the arm's start-up pose).\n"
+    "# 'park' must match ARM_START in esp32/robot_body/config.h (where the arm is when it wakes up limp).\n"
 )
 DEFAULT_POSES = {"rest": [90, 90, 90, 90, 90]}
 

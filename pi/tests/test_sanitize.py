@@ -1,4 +1,4 @@
-"""Tests for robot/sanitize.py (the upside-down U with the arm LED on), on the fake robot."""
+"""Tests for robot/sanitize.py (the path around the bottle with the arm LED on), on the fake robot."""
 import sys
 from pathlib import Path
 
@@ -8,6 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import robot.sanitize as sanitize
 from robot.arm_control import Arm
+from robot.arm_poses import load_poses
+from robot.config import load_config
 from robot.sanitize import BASE, SHOULDER, TRACE, UPPER, WRIST, SanitizeSettings, Sanitizer, joint_steps
 from sim import world
 from sim.robot import SimClock, SimRobot
@@ -33,13 +35,17 @@ LIFT_LEFT, LIFT_LEFT_C = [120, 90, 90, 60, 90], [120, 90, 90, 90, 90]
 LIFT_RIGHT, LIFT_RIGHT_C = [60, 90, 90, 120, 90], [60, 90, 90, 90, 90]
 VISITED = {**POSES, "low_left": LOW_LEFT_ROLLED, "low_right": LOW_RIGHT_ROLLED,
            "lift_left": LIFT_LEFT, "lift_left_c": LIFT_LEFT_C,
-           "lift_right": LIFT_RIGHT, "lift_right_c": LIFT_RIGHT_C}
+           "lift_right": LIFT_RIGHT, "lift_right_c": LIFT_RIGHT_C,
+           # as high as top_centre, shoulder straight up: where the turns are done
+           "back_centre": [90, 90, 90, 90, 90],
+           "back_high_left": [110, 90, 90, 90, 90], "back_low_left": [120, 90, 90, 90, 90],
+           "back_high_right": [70, 90, 90, 90, 90], "back_low_right": [60, 90, 90, 90, 90]}
 
 
 def make(poses=None, settings=None, should_stop=None, lock_at_s=None):
     clock = SimClock()
     bot = SimRobot(world.open_room(), clock)
-    bot.arm = list(POSES["park"])
+    bot.arm = list((poses or POSES)["park"])
     bot.light(255)                       # cleaning: light bar on
     if lock_at_s is not None:
         clock.on_tick(lambda dt: setattr(bot, "locked_reason", "person") if clock.t >= lock_at_s else None)
@@ -83,9 +89,9 @@ def test_nothing_to_do_when_already_there():
     assert joint_steps(POSES["park"], POSES["park"]) == []
 
 
-def test_claw_rolls_out_while_the_forearm_goes_down():
+def test_claw_rolls_out_after_the_forearm_is_down():
     steps = joint_steps(POSES["high_right"], LOW_RIGHT_ROLLED)
-    assert steps == [[(BASE, 60)], [(UPPER, 30), (WRIST, 120)]]
+    assert steps == [[(BASE, 60)], [(UPPER, 30)], [(WRIST, 120)]]
 
 
 def test_claw_rolls_back_only_after_lifting():
@@ -103,7 +109,18 @@ def test_coming_up_goes_higher_then_centres_then_turns(sim_time):
         assert seen[i + 1] == [low[0], low[1], 90, low[3], 90]     # forearm up, still rolled
         assert seen[i + 2] == lift                                  # shoulder back: higher
         assert seen[i + 3] == lift_c                                # then centre the claw
-        assert seen[i + 4][BASE] == 90                              # then over the cap
+        assert seen[i + 4] == [90, 90, 90, 90, 90]                  # then turn to the middle
+        assert seen[i + 5] == POSES["top_centre"]                   # then out over the cap
+
+
+def test_turns_to_and_from_the_middle_with_the_shoulder_straight_up(sim_time):
+    # 2026-12-12: turning from the left side to the middle with the claw out over the bottle
+    # knocked it over. So turn with the shoulder at 90: not reaching out, and (user, 2026-12-13) not leaning back either.
+    _, bot = run(sim_time)
+    seen = visited(bot)
+    turns = [(a, b) for a, b in zip(seen, seen[1:]) if a[BASE] != b[BASE] and 90 in (a[BASE], b[BASE])]
+    assert len(turns) >= 5
+    assert all(a[SHOULDER] == 90 and b[SHOULDER] == 90 for a, b in turns)
 
 
 def test_wrist_alone_when_the_forearm_does_not_move():
@@ -131,7 +148,7 @@ def test_starts_and_ends_centred_over_the_cap(sim_time):
     _, bot = run(sim_time)
     lit = [list(a) for _, a, led, _ in bot.arm_log if led > 0]
     seen = visited(bot)
-    first_lit = seen.index(lit[0])
+    first_lit = next(i for i, (_, _, led, _) in enumerate(bot.arm_log) if led > 0)
     assert seen[first_lit - 1] == POSES["top_centre"]     # LED came on at top_centre
     assert lit[-1] == POSES["top_centre"]                 # ...and went off there
 
@@ -142,12 +159,12 @@ def test_left_side_then_right_side(sim_time):
     assert seen.index(LOW_LEFT_ROLLED) < seen.index(LOW_RIGHT_ROLLED)
 
 
-def test_one_joint_at_a_time_except_the_wrist_with_the_forearm(sim_time):
+def test_one_joint_at_a_time(sim_time):
     _, bot = run(sim_time)
     before = POSES["park"]
     for after in visited(bot):
         changed = {j for j, (a, b) in enumerate(zip(before, after)) if a != b}
-        assert len(changed) == 1 or changed == {UPPER, WRIST}, f"{before} -> {after}"
+        assert len(changed) == 1, f"{before} -> {after}"
         before = after
 
 
@@ -156,7 +173,7 @@ def test_base_only_turns_with_the_forearm_up(sim_time):
     before = POSES["park"]
     for after in visited(bot):
         if after[BASE] != before[BASE]:
-            assert after[UPPER] == 90, f"base turned with the forearm down: {after}"
+            assert after[UPPER] >= 90, f"base turned with the forearm down: {after}"
         before = after
 
 
@@ -239,7 +256,7 @@ def test_retract_goes_up_before_the_slow_swing_home(sim_time):
     before = POSES["park"]
     for i, (t, after, _, _) in enumerate(log):
         if i > 2 and before[BASE] == 90 and after[BASE] == POSES["park"][BASE]:
-            assert before == [90, sanitize.TRAVEL_SHOULDER, 90, 90, 90]   # up and in first
+            assert before == [90, sanitize.TRAVEL_SHOULDER, sanitize.TRAVEL_UPPER, 90, 90]   # up and in first
             assert log[i + 1][0] - t >= 80 / 20.0 - 0.01      # 80 degrees at 20 deg/s
             break
         before = list(after)
@@ -259,3 +276,25 @@ def test_claw_is_centred_for_the_swings(sim_time):
 def test_no_roll_when_set_to_zero(sim_time):
     _, bot = run(sim_time, settings=SanitizeSettings(dwell_s=0, wrist_roll_deg=0))
     assert all(a[WRIST] == 90 for a in visited(bot))
+
+
+def test_forearm_goes_down_and_up_slowly(sim_time):
+    # user, 2026-12-13: the quick 85 degree drop at the sides strained the servo
+    _, bot = run(sim_time)
+    log = bot.arm_log
+    for (t, before, _, _), (t2, after, _, _), (t3, _, _, _) in zip(log, log[1:], log[2:]):
+        if before[UPPER] != after[UPPER]:
+            assert t3 - t2 >= abs(after[UPPER] - before[UPPER]) / 20.0 - 0.01
+
+
+def test_the_real_poses_give_the_path_that_worked_on_the_robot(sim_time):
+    # The run of 2026-12-13 (claw off), from its log: the forearm never above 90, one joint at a time.
+    # Changing arm_poses.yaml or the sanitize settings on purpose? Test it on the robot, then update this.
+    _, bot = run(sim_time, poses=load_poses(), settings=SanitizeSettings.from_config(load_config()))
+    assert visited(bot) == [
+        [170, 70, 90, 90, 90], [170, 90, 90, 90, 90], [90, 90, 90, 90, 90],
+        [125, 90, 90, 90, 90], [125, 90, 30, 90, 90], [125, 90, 30, 25, 90],
+        [125, 90, 90, 25, 90], [125, 90, 90, 90, 90], [90, 90, 90, 90, 90],
+        [55, 90, 90, 90, 90], [55, 90, 30, 90, 90], [55, 90, 30, 155, 90],
+        [55, 90, 90, 155, 90], [55, 90, 90, 90, 90], [90, 90, 90, 90, 90],
+        [170, 90, 90, 90, 90], [170, 70, 90, 90, 90], [170, 70, 20, 90, 90]]
