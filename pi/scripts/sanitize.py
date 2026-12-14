@@ -80,6 +80,7 @@ def main() -> int:
             time.sleep(1.2)
             if a.pir_off:
                 link.set_pir_lock(False)
+                time.sleep(1)      # let the ESP32 answer, or a person seen just now still stops the run
                 print("PIR lock OFF for testing (back on by itself after 10 min)")
             arm = Arm(link)
             sanitizer = Sanitizer(arm, link, settings)
