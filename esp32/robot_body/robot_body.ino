@@ -279,8 +279,15 @@ static void reportDistance() {
 }
 
 // 4. Watch the PIR. Motion = wheels stopped, lights off, arm frozen, right now.
+// Any new lock does the same, also when the PIR lock is switched back on: the light
+// bar stayed on then (2026-12-14).
 static void checkSafety() {
-  if (safetyUpdate()) {
+  static bool wasLocked = true;      // locked from power-on (PIR warm-up), everything is off
+  bool motion = safetyUpdate();
+  bool locked = safetyLocked();
+  bool justLocked = locked && !wasLocked;
+  wasLocked = locked;
+  if (motion || justLocked) {
     safeStop();
     lightsAllOff();
     armFreeze();

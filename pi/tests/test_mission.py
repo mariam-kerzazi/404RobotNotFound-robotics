@@ -95,3 +95,25 @@ def test_person_lock_pauses_and_the_mission_goes_on():
     assert result == "done"
     assert runner.items_sanitized == 2
     assert bot.bumps == 0
+
+
+def test_lights_go_off_when_paused_on_the_way_back_to_the_row():
+    """2026-12-14: the PIR lock came back on just after sanitizing and the light bar stayed on."""
+    seen = {"start": None, "lit_while_paused": 0}
+
+    def lock_on_the_way_back(bot, runner):
+        def tick(dt):
+            now = bot.clock.monotonic()
+            if seen["start"] is None and runner.phase == "return":
+                seen["start"] = now
+            if seen["start"] is None:
+                return
+            t = now - seen["start"]
+            bot.locked_reason = "person" if t < 30 else None
+            if 2 < t < 30 and (bot.light_level or bot.arm_light_level):
+                seen["lit_while_paused"] += 1
+        bot.clock.on_tick(tick)
+    result, runner, bot, events = mission(before_run=lock_on_the_way_back)
+    assert "paused" in [k for k, _ in events]
+    assert seen["lit_while_paused"] == 0
+    assert result == "done"

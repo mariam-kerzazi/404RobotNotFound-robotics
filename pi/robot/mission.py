@@ -172,6 +172,11 @@ class MissionRunner:
         reason = self.link.lock_reason() or "person"
         self.say(f"paused: locked ({reason}); goes on when the lock clears")
         self._event("paused", reason)
+        try:                        # dark while paused (the light stands in for UV);
+            self.link.light(0)      # the row turns its light on again when it goes on
+            self.link.arm_light(0)
+        except Exception as e:      # a lost cable must not crash the mission here
+            log.warning("lights off while paused: %s", e)
         while self.link.is_locked():
             if self.should_stop():
                 return "stopped"

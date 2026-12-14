@@ -38,8 +38,9 @@ vision:
   # lock only sees behind it and always stays on too. Only in robotd missions, not in the test scripts.
   person_stop:
     enabled: true
-    bottom: 0.3          # their feet this far down the picture or lower (0 top, 1 bottom). ESTIMATE: about
-                         # 1.5 m ahead, from the lens height (28 cm) and tilt (16 deg). Check on the floor.
+    bottom: 0.45         # their feet this far down the picture or lower (0 top, 1 bottom). ESTIMATE: about
+                         # 1.5 m ahead, from the lens height (28 cm) and tilt (~11 deg since 2026-12-14; with
+                         # 0.3 it stopped for people ~3 m away). Check on the floor.
     frames: 2            # this many pictures in a row (about 15 a second)
     clear_s: 30          # nobody close for this long = go on, like the PIR
     stale_s: 2           # no new picture for this long = stop too: it can't see
