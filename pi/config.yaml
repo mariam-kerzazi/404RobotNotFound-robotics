@@ -34,6 +34,15 @@ vision:
   # (x0, y0, x1, y1 fractions). The camera is low, so far-off floor is near the top.
   # Middle half x top half = 640x360 of the 1280x720 webcam: things look 2x bigger.
   zoom_box: [0.25, 0.0, 0.75, 0.5]
+  # A person close in FRONT stops the robot (robot/front_guard.py): wheels, both lights, arm. The PIR
+  # lock only sees behind it and always stays on too. Only in robotd missions, not in the test scripts.
+  person_stop:
+    enabled: true
+    bottom: 0.3          # their feet this far down the picture or lower (0 top, 1 bottom). ESTIMATE: about
+                         # 1.5 m ahead, from the lens height (28 cm) and tilt (16 deg). Check on the floor.
+    frames: 2            # this many pictures in a row (about 15 a second)
+    clear_s: 30          # nobody close for this long = go on, like the PIR
+    stale_s: 2           # no new picture for this long = stop too: it can't see
   # Big SOFT things on the floor the ultrasonic can't hear: a cloth or plastic bag swallows the
   # echo (floor test 2026-12-10: the robot drove into a bag). The AI reports these too, and a
   # move stops in front of one as if it were a wall (robot/vision.py obstacle_in_path).

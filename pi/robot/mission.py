@@ -8,7 +8,8 @@
     A big obstacle close ahead (a bag the ultrasonic can't hear) ends the row like a wall.
 
 It ends when the room is done, the time or row limit is reached, should_stop() is set
-(STOP), or power gets critical. A person lock (the ESP32 stops everything by itself)
+(STOP), or power gets critical. A person lock (the PIR behind: the ESP32 stops everything by
+itself; or the webcam in front: robot/front_guard.py, only in robotd)
 PAUSES the mission during explore/approach/return; it goes on once the lock clears.
 During sanitize a lock ENDS the mission with the arm frozen where it is ("person").
 
@@ -167,7 +168,7 @@ class MissionRunner:
         return "power" if why and "power" in why.lower() else (why or "stopped")
 
     def _wait_for_unlock(self) -> Optional[str]:
-        """Paused for a person: wait until the ESP32 unlocks. Returns why to end, or None."""
+        """Paused for a person: wait until the lock clears. Returns why to end, or None."""
         reason = self.link.lock_reason() or "person"
         self.say(f"paused: locked ({reason}); goes on when the lock clears")
         self._event("paused", reason)

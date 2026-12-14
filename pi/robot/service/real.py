@@ -19,6 +19,7 @@ import threading
 import time
 from typing import Callable, Optional
 
+from robot.front_guard import FrontGuard, GuardedLink, PersonStopSettings
 from robot.power import PowerMonitor, PowerStatus, throttled_words
 from robot.serial_link import LinkError, SerialLink
 from robot.service.arm_track import ArmTracker, load_arm_poses
@@ -125,6 +126,8 @@ class RealRobot:
         self._make_camera = make_camera
         self.camera = None
         self.camera_error: Optional[str] = None
+        # A person close in FRONT (webcam) stops the robot too; the PIR lock only sees behind it.
+        self.guard = FrontGuard(PersonStopSettings.from_config(config), on_stop=self._front_stop)
         # Missions (step 5): one job at a time; runner_class is swapped out in the tests.
         self._runner_class = runner_class
         self.job: Optional[MissionJob] = None
@@ -235,10 +238,13 @@ class RealRobot:
     def _safety(self) -> None:
         alive = self._link_up and self.link.is_alive()
         reason = self.link.lock_reason() if alive else None
+        by_pir = bool(reason)
+        if reason == "":                    # not locked by the ESP32: the front camera stop?
+            reason = self.guard.reason()
         if reason != self._last_lock and self._last_lock is not None and reason is not None:
             self.history.event("lock" if reason else "unlock", reason or "")
             if reason == "person":
-                self.history.event("person_seen", "PIR")
+                self.history.event("person_seen", "PIR" if by_pir else "front camera")
         if reason is not None:
             self._last_lock = reason
         if reason:                          # the ESP32 turns the lights off when it locks
@@ -319,7 +325,7 @@ class RealRobot:
             self.camera_error = "no camera in this robot program"
             return
         try:
-            camera = self._make_camera(lambda msg: self.hub.publish("vision", msg))
+            camera = self._make_camera(self._on_vision)
             camera.start()
         except Exception as e:              # no webcam / AI HAT: everything else still works
             self.camera_error = f"camera / AI HAT did not start: {e}"
@@ -328,6 +334,25 @@ class RealRobot:
             return
         self.camera = camera
         log.info("Camera feed running")
+
+    def _on_vision(self, msg: dict) -> None:
+        """Every AI result, in the camera's thread. The person stop goes first."""
+        self.guard.see([p["box"] for p in msg["people"]])
+        self.hub.publish("vision", msg)
+
+    def _front_stop(self, reason: str) -> None:
+        """The front guard started blocking: everything off. Called from the camera thread or the
+        state thread with the guard's lock held, so it must not take self._lock."""
+        job = self.job
+        if job is None or not job.active:
+            return                         # nothing is moving, and no light is on
+        problems = self._all_off()
+        try:
+            self.link.arm_stop()
+        except LinkError as e:
+            problems.append(f"arm ({e})")
+        if problems:
+            log.error("front stop: ESP32 did not take: %s", ", ".join(problems))
 
     def _vision(self) -> None:
         if self.camera is None:
@@ -378,14 +403,15 @@ class RealRobot:
 
     def _new_explorer(self):
         from robot.explore import Explorer, ExploreSettings
-        return Explorer(LightsLink(self.link, self._on_light), ExploreSettings.from_config(self.config),
+        link = GuardedLink(LightsLink(self.link, self._on_light), self.guard)
+        return Explorer(link, ExploreSettings.from_config(self.config),
                         safe_to_move=self._mission_safe, say=lambda m: log.info("explore: %s", m), imu=self.imu)
 
     def _new_runner(self, explorer, look_items, should_stop, on_event):
         runner_class = self._runner_class
         if runner_class is None:
             from robot.mission import MissionRunner as runner_class
-        arm = TrackedArm(self.arm, self.link, arm_poses())
+        arm = TrackedArm(self.arm, GuardedLink(self.link, self.guard), arm_poses())
         return runner_class(explorer, look_items, arm, self.config, say=lambda m: log.info("mission: %s", m),
                             should_stop=should_stop, on_event=on_event)
 
@@ -444,6 +470,8 @@ class RealRobot:
             reason = self.link.lock_reason()
             if reason:
                 raise CommandError(409, f"robot is locked ({reason})")
+            if self.guard.reason() == "person":
+                raise CommandError(409, "robot is locked (person close in front)")
             if self.imu is None or not self._imu_ok:
                 raise CommandError(409, "no IMU heading: the mission's turns need it")
             if self._last_level == "critical":
@@ -451,6 +479,8 @@ class RealRobot:
             problem = self._camera_problem()
             if problem:
                 raise CommandError(409, f"camera not working: {problem}")
+            if self.guard.reason():
+                raise CommandError(409, "camera not working: no new pictures")
             self._missions_run += 1
             self.mission_end_time = None
             job = MissionJob(self, time.strftime("%Y%m%d-%H%M%S"), self.camera.look_items,

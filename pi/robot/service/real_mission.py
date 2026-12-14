@@ -18,6 +18,8 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
+from robot.front_guard import sending
+
 log = logging.getLogger(__name__)
 
 FEED_PHASES = ("explore", "approach", "sanitize")
@@ -81,8 +83,12 @@ class TrackedArm:
         return list(a) if a is not None else list(self.poses.get("park", [170, 70, 20, 90, 90]))
 
     def go(self, angles, ms: int = 0, timeout: Optional[float] = None) -> bool:
-        self.link.last_error = None
-        duration = self.tracker.move(angles, ms)
+        with sending(self.link):           # the front camera stop can't come in between
+            if self.link.is_locked():
+                log.warning("Arm move not started: locked (%s)", self.link.lock_reason())
+                return False
+            self.link.last_error = None
+            duration = self.tracker.move(angles, ms)
         if not self.link.wait_arm(timeout if timeout is not None else max(15.0, duration / 1000.0 + 5.0)):
             log.warning("Arm move did not finish")
             return False
@@ -90,7 +96,7 @@ class TrackedArm:
             log.warning("Arm move refused: %s", self.link.last_error)
             return False
         if self.link.is_locked():
-            log.warning("Arm stopped: ESP32 locked (%s)", self.link.lock_reason())
+            log.warning("Arm stopped: locked (%s)", self.link.lock_reason())
             return False
         return True
 

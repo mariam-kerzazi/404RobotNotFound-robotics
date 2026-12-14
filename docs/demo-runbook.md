@@ -5,7 +5,8 @@ How to run a cleaning demo safely. For team members who did not build the robot.
 The parts:
 
 - **Pi 5** (the brain): camera, AI HAT, IMU. It runs the robot program `robotd` as a systemd
-  user service called `robot`. It starts at boot and stays **idle**. It never starts a mission by itself.
+  user service called `robot`. It starts at boot. **About a minute after power-on it starts cleaning by
+  itself** (`monitor.auto_start` in `pi/config.yaml`). STOP in the panel cancels that.
 - **ESP32** (the body): wheels, arm, ultrasonic sensor, light bar (UV stand-in), arm LED, PIR lock.
 - **Laptop panel**: shows the robot's state and video. It has **Start cleaning** and **STOP**.
 
@@ -130,7 +131,7 @@ Mission card then shows "Ended" and the reason.
 - If the panel says "STOP not delivered", click **Try again**. The ESP32 also stops the wheels
   by itself if the Pi goes quiet for 0.3 s.
 
-### When a person walks up (PIR lock)
+### When a person walks up (PIR lock behind, webcam in front)
 
 The PIR sensor watches behind the robot. When it sees motion, the ESP32 itself stops the
 wheels, turns both lights off and freezes the arm. The panel shows "Locked: person".
@@ -139,6 +140,10 @@ wheels, turns both lights off and freezes the arm. The panel shows "Locked: pers
   itself after 30 s with no motion.
 - **During sanitize:** the mission **ends** ("Ended · person") with the arm frozen where it is.
   Move the bottle away carefully, then start a new mission (it parks the arm first).
+- **In front:** the PIR can't see there. During a mission the webcam's AI does the same job: someone
+  closer than about 1.5 m (an estimate) stops the wheels, both lights and the arm, until nobody has been
+  close for 30 s. The panel shows "Locked: person" too. "Locked: camera" = no new pictures.
+- The front stop needs the Pi, the webcam and the AI. The **sides are not covered**. Keep spectators 2 m back.
 - The PIR can also fire while the robot drives. That is a known limitation: an extra pause.
 
 Do not turn the PIR off for a demo. "PIR off (test)" is for tests only.

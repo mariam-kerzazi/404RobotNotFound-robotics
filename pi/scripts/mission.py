@@ -6,7 +6,8 @@
 
 On the robot, robotd normally runs the mission (the panel's "Start cleaning"). This script
 runs the same code without robotd, for floor tests. Stop robotd first: only one program
-can use the ESP32.
+can use the ESP32. NOTE: the front camera's person stop (robot/front_guard.py) only works in
+robotd, not here: here only the PIR behind the robot stops it for people.
 """
 import argparse
 import sys
