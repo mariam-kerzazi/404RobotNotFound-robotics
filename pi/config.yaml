@@ -160,6 +160,6 @@ coverage:                # cleaning rows (robot/coverage.py; other settings use 
                          # turn: at 15 cm the turn-around at the wall jammed (floor test 2026-12-11).
                          # A cup/bottle the camera sees that close is still driven to, not turned from.
 
-sanitize:                # trace the rectangle around the bottle (robot/sanitize.py, scripts/sanitize.py)
+sanitize:                # trace the U around the bottle (robot/sanitize.py, scripts/sanitize.py)
   lift_shoulder_deg: 0   # coming up beside the bottle the shoulder stays straight up (2026-12-13)
   wrist_roll_deg: 65     # claw roll at the low poses: wrist 25 at low_left, 155 at low_right (user, 2026-12-10)

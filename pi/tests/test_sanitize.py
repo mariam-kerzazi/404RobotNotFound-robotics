@@ -287,14 +287,15 @@ def test_forearm_goes_down_and_up_slowly(sim_time):
             assert t3 - t2 >= abs(after[UPPER] - before[UPPER]) / 20.0 - 0.01
 
 
-def test_the_real_poses_give_the_path_that_worked_on_the_robot(sim_time):
-    # The run of 2026-12-13 (claw off), from its log: the forearm never above 90, one joint at a time.
+def test_the_real_poses_give_a_light_u(sim_time):
+    # The U's base angles, with the limits that worked on the robot on 2026-12-13 (claw off): shoulder
+    # straight up, forearm never above 90, one joint at a time.
     # Changing arm_poses.yaml or the sanitize settings on purpose? Test it on the robot, then update this.
     _, bot = run(sim_time, poses=load_poses(), settings=SanitizeSettings.from_config(load_config()))
     assert visited(bot) == [
         [170, 70, 90, 90, 90], [170, 90, 90, 90, 90], [90, 90, 90, 90, 90],
-        [125, 90, 90, 90, 90], [125, 90, 30, 90, 90], [125, 90, 30, 25, 90],
-        [125, 90, 90, 25, 90], [125, 90, 90, 90, 90], [90, 90, 90, 90, 90],
-        [55, 90, 90, 90, 90], [55, 90, 30, 90, 90], [55, 90, 30, 155, 90],
-        [55, 90, 90, 155, 90], [55, 90, 90, 90, 90], [90, 90, 90, 90, 90],
+        [110, 90, 90, 90, 90], [120, 90, 90, 90, 90], [120, 90, 30, 90, 90], [120, 90, 30, 25, 90],
+        [120, 90, 90, 25, 90], [120, 90, 90, 90, 90], [90, 90, 90, 90, 90],
+        [70, 90, 90, 90, 90], [60, 90, 90, 90, 90], [60, 90, 30, 90, 90], [60, 90, 30, 155, 90],
+        [60, 90, 90, 155, 90], [60, 90, 90, 90, 90], [90, 90, 90, 90, 90],
         [170, 90, 90, 90, 90], [170, 70, 90, 90, 90], [170, 70, 20, 90, 90]]

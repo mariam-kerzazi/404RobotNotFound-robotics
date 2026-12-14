@@ -1,4 +1,4 @@
-"""Sanitize: trace a rectangle around a cup/bottle with the arm LED on.
+"""Sanitize: trace an upside-down U around a cup/bottle with the arm LED on.
 
 The robot has already stopped in front of the item (scripts/approach.py with --target-cm and
 --final-creep). Then:
