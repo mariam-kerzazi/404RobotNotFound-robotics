@@ -1,0 +1,24 @@
+# Arm poses: [base, shoulder, upper arm, wrist, claw] in degrees.
+# Taught with the robot console (python main.py): joint / nudge, then: pose save <name>
+# 'park' must match ARM_START in esp32/robot_body/config.h (where the arm is when it wakes up limp).
+rest: [90, 90, 90, 90, 90]
+# Park re-taught 2026-12-12 for the re-mounted webcam (it was 150, 60, 20): the arm only covers the
+# bottom ~9 % of the picture, and the user checked it's clear of the front ultrasonic (16 cm above it,
+# off to the left). The shoulder may only go below 60 with the base turned to the side: the ESP32
+# (firmware 0.6.0) turns the base first by itself.
+# Shoulder 50 -> 70 with the new upper arm servo (2026-12-12): at 50 the arm pressed on itself.
+park: [170, 70, 20, 90, 90]
+# Sanitize path: an upside-down U over the bottle, seen from the robot (user, 2026-12-13; a rectangle with
+# the sides at base 125 / 55 was tried 2026-12-12/13). Robot stopped 7 cm from a 20 cm bottle, centred.
+# Order: top_centre -> high_left -> low_left, back up, then the same on the right. Claw never opens.
+# The base angles are the U taught 2026-12-10: 20 deg to the side up high, 30 deg down low.
+# Shoulder 90 (straight up) and forearm never above 90 since 2026-12-13: reaching forward (105) with the
+# forearm at 115 overloaded the upper arm servo. With the claw ON the forearm still sinks: it needs a
+# stronger servo or a rubber band first.
+# This U passes closer to the bottle than the rectangle did. NOT RUN YET with shoulder 90: try it without
+# a bottle first.
+top_centre: [90, 90, 90, 90, 90]
+high_left: [110, 90, 90, 90, 90]
+low_left: [120, 90, 30, 90, 90]
+high_right: [70, 90, 90, 90, 90]
+low_right: [60, 90, 30, 90, 90]

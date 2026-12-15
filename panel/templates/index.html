@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Robot Monitor</title>
+  <script>
+    // Theme before first paint (no flash). Choice: auto | light | dark, saved in this browser.
+    (function () {
+      var choice = "auto";
+      try { choice = localStorage.getItem("theme") || "auto"; } catch (e) {}
+      var dark = choice === "dark" || (choice === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      document.documentElement.dataset.themeChoice = choice;
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='panel.css') }}">
+</head>
+<body>
+<!-- Icons: one style everywhere (stroke = currentColor, 1.75px). -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-robot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9 13h.01M15 13h.01M3 13v3M21 13v3"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
+    <symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 14.5V5a2 2 0 1 1 4 0v9.5a4 4 0 1 1-4 0z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></symbol>
+    <symbol id="i-light" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="i-arm" viewBox="0 0 24 24"><path d="M4 20h8M8 20v-5l5-6 5 3M13 9l3-4M18 12l2 3"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <!-- Robot rail: one tile per robot (robots.yaml) -->
+  <nav class="rail" aria-label="Robots">
+    <ul id="rail" class="rail-list"></ul>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1 id="robot-name">—</h1>
+        <span id="feed-chip" class="chip chip-neutral">connecting…</span>
+        <span id="fake-chip" class="chip chip-neutral" hidden>fake robot</span>
+      </div>
+      <div class="topbar-actions">
+        <div class="seg nav-btn" role="group" aria-label="Theme">
+          <button type="button" aria-pressed="false" data-theme-choice="auto" title="Follow the system"><svg class="icon"><use href="#i-auto"/></svg><span>Auto</span></button>
+          <button type="button" aria-pressed="false" data-theme-choice="light" title="Light"><svg class="icon"><use href="#i-sun"/></svg><span>Light</span></button>
+          <button type="button" aria-pressed="false" data-theme-choice="dark" title="Dark"><svg class="icon"><use href="#i-moon"/></svg><span>Dark</span></button>
+        </div>
+        <button class="btn btn-ghost nav-btn" type="button" data-open-missions><svg class="icon"><use href="#i-list"/></svg>Past missions</button>
+        <button id="stop" class="btn btn-stop" type="button" aria-describedby="stop-help"><svg class="icon"><use href="#i-stop"/></svg>STOP</button>
+        <span id="stop-help" class="sr-only">Stops the wheels and turns both lights off. Always works, no token needed.</span>
+      </div>
+
+      <!-- Safety bars: inside the sticky topbar, so they never separate from STOP. -->
+      <div class="alerts">
+        <div id="stop-fail" class="alert-bar" hidden>
+          <span><strong>STOP not delivered:</strong> <span id="stop-fail-reason"></span></span>
+          <button id="stop-retry" class="btn btn-on-red" type="button">Try again</button>
+        </div>
+        <div id="pir-banner" class="alert-bar" hidden>
+          <span><strong>PIR OFF</strong> · <span id="pir-left" class="num">—</span> left<span class="wide-only"> · the robot won't stop for people</span></span>
+          <button id="pir-on" class="btn btn-on-red" type="button">Turn PIR back on</button>
+        </div>
+      </div>
+    </header>
+    <!-- Screen readers hear a bar once when it appears or goes, not every countdown second. -->
+    <div id="announce" class="sr-only" aria-live="assertive"></div>
+
+    <!-- Phones: these leave the sticky header. -->
+    <div class="page-actions">
+      <div class="seg" role="group" aria-label="Theme">
+        <button type="button" aria-pressed="false" data-theme-choice="auto"><svg class="icon"><use href="#i-auto"/></svg><span>Auto</span></button>
+        <button type="button" aria-pressed="false" data-theme-choice="light"><svg class="icon"><use href="#i-sun"/></svg><span>Light</span></button>
+        <button type="button" aria-pressed="false" data-theme-choice="dark"><svg class="icon"><use href="#i-moon"/></svg><span>Dark</span></button>
+      </div>
+      <button class="btn btn-ghost" type="button" data-open-missions><svg class="icon"><use href="#i-list"/></svg>Past missions</button>
+    </div>
+
+    <div id="content" class="content">
+      <!-- Top strip: the reference's 4 cards -->
+      <section class="strip">
+        <!-- Robot (the reference's tab card) -->
+        <article class="card card-robot is-selected" data-live>
+          <div class="robot-head">
+            <h2 id="robot-card-name" class="robot-title">—</h2>
+            <span id="signal" class="signal" data-bars="0"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span id="signal-text">—</span></span>
+          </div>
+          <div class="robot-body">
+            <button type="button" id="open-3d" class="illus" aria-label="View 3D model"><img data-robot-img="" alt=""><span class="illus-cap caps" aria-hidden="true">3D model</span><span class="illus-tag" aria-hidden="true">View 3D</span></button>
+            <dl class="robot-lines">
+              <dt class="caps">ESP32</dt><dd id="link-text">—</dd>
+              <dt class="caps">Up</dt><dd id="uptime" class="num">—</dd>
+              <dt class="caps">Firmware</dt><dd id="fw">—</dd>
+              <dt class="caps">Code</dt><dd id="version">—</dd>
+            </dl>
+          </div>
+          <button class="pill-btn" type="button" data-open-settings><svg class="icon"><use href="#i-gear"/></svg><span data-conn-pill>SSH…</span></button>
+        </article>
+
+        <!-- Power & Performance (the reference's "Battery & Performance Status") -->
+        <article class="card" data-live>
+          <div class="card-head">
+            <div><h2 class="card-title"><svg class="icon"><use href="#i-bolt"/></svg>Power &amp; Performance</h2>
+              <p class="sub">Pi 5 V input · CPU · alerts</p></div>
+          </div>
+          <div class="perf-row">
+            <div class="thumb" aria-hidden="true"><img data-robot-img="thumb-" alt=""></div>
+            <div class="perf-text">
+              <div id="perf-name" class="perf-name">—</div>
+              <div id="perf-mission" class="perf-mission">—</div>
+              <div id="perf-alert" class="perf-alert"><svg class="icon"><use href="#i-alert"/></svg><span>—</span></div>
+            </div>
+            <div class="vgauge" id="vgauge" role="img" aria-label="Pi 5 V input: no data">
+              <div class="vg-track"><span class="vg-fill" id="vg-fill"></span><span class="vg-tick" id="vg-low"></span><span class="vg-tick crit" id="vg-crit"></span></div>
+              <span id="volts" class="vg-label num">—</span>
+            </div>
+            <div class="temp">
+              <span id="cpu-temp" class="temp-num num">—</span>
+              <span id="temp-word" class="temp-word"><svg class="icon"><use href="#i-temp"/></svg><span>—</span></span>
+            </div>
+          </div>
+          <dl class="kv">
+            <dt>Power level</dt><dd><span id="power-chip" class="chip chip-neutral">—</span></dd>
+            <dt>Throttling</dt><dd id="throttled">—</dd>
+            <dt>Battery</dt><dd id="battery" class="muted">not measured</dd>
+          </dl>
+        </article>
+
+        <!-- Mission ring (the reference's "Fleet Summary") -->
+        <article class="card" data-live>
+          <div class="card-head">
+            <div><h2 class="card-title"><svg class="icon"><use href="#i-target"/></svg>Mission</h2>
+              <p class="sub">Cleaning: explore → approach → sanitize</p></div>
+            <span id="mission-chip" class="chip chip-neutral">—</span>
+          </div>
+          <div class="ring-row">
+            <div class="ring-wrap">
+              <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+                <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent-2)"/>
+                </linearGradient></defs>
+                <circle class="ring-track" cx="60" cy="60" r="50"/>
+                <circle id="ring-arc" class="ring-arc" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+              </svg>
+              <div class="ring-center"><span id="ring-value" class="ring-num num">—</span><span class="caps">Approached</span></div>
+            </div>
+            <ul class="legend">
+              <li><i class="dot dot-a"></i>Found <b id="lg-found" class="num">—</b></li>
+              <li><i class="dot dot-b"></i>Approached <b id="lg-approached" class="num">—</b></li>
+              <li><i class="dot dot-warn"></i>Interruptions <b id="lg-int" class="num">—</b></li>
+              <li><i class="dot dot-muted"></i>Time <b id="elapsed" class="num">—</b></li>
+            </ul>
+          </div>
+          <ol id="phases" class="phases" aria-label="Mission phases"></ol>
+          <div class="safety-row">
+            <span class="safety-item"><svg class="icon"><use href="#i-eye"/></svg>PIR <span id="pir-chip" class="chip chip-neutral">—</span></span>
+            <span class="safety-item"><svg class="icon"><use href="#i-lock"/></svg>Lock <span id="lock-chip" class="chip chip-neutral">—</span></span>
+          </div>
+          <div class="btn-row">
+            <button id="mission-start" class="btn btn-primary" type="button" data-needs-token><svg class="icon"><use href="#i-play"/></svg>Start cleaning</button>
+            <button id="mission-stop" class="btn" type="button" data-needs-token>End mission</button>
+            <button id="pir-off" class="btn" type="button" data-needs-token>PIR off (test)…</button>
+          </div>
+          <p class="small muted token-line" hidden></p>
+          <p id="mission-msg" class="small msg" aria-live="polite"></p>
+        </article>
+
+        <!-- Explorer map (the reference's "Live Location") -->
+        <article class="card card-map" data-live>
+          <div class="card-head">
+            <div><h2 class="card-title"><svg class="icon"><use href="#i-compass"/></svg>Explorer map</h2>
+              <p class="sub">rough · path · obstacles · heading</p></div>
+            <button id="map-expand" class="link-btn" type="button"><svg class="icon"><use href="#i-expand"/></svg>Expand</button>
+          </div>
+          <div class="map-wrap">
+            <canvas id="map" aria-label="Rough map: path driven and obstacles seen"></canvas>
+            <span class="map-north">↑ = start facing · <span data-grid-step>grid 50 cm</span></span>
+            <span id="map-empty" class="map-empty">No mission since the robot started</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Hero: live camera, HUD tiles in the dark side bands -->
+      <section class="hero card" data-live aria-label="Front camera">
+        <div class="card-head">
+          <div><h2 class="card-title"><svg class="icon"><use href="#i-camera"/></svg>Front camera</h2>
+            <p class="sub">Logitech webcam · AI HAT detections (people, cups, bottles)</p></div>
+        </div>
+        <div class="video-band">
+          <div class="hud hud-left">
+            <span id="live-tag" class="live-tag">OFFLINE</span>
+            <div class="hud-tile"><span class="caps">Distance</span><span id="dist" class="hud-num">—</span></div>
+            <div class="hud-tile"><span class="caps">Heading</span><span id="heading" class="hud-num">—</span></div>
+          </div>
+          <div class="video-frame" id="video-frame">
+            <img id="video" alt="Live front camera" hidden>
+            <div id="boxes" class="boxes"></div>
+            <div id="video-off" class="video-off">Video offline</div>
+            <i class="bracket tl" aria-hidden="true"></i><i class="bracket tr" aria-hidden="true"></i>
+            <i class="bracket bl" aria-hidden="true"></i><i class="bracket br" aria-hidden="true"></i>
+          </div>
+          <div class="hud hud-right">
+            <div class="hud-tile"><span class="caps">People</span><span id="people-n" class="hud-num">—</span></div>
+            <div class="hud-tile"><span class="caps">Items</span><span id="items-n" class="hud-num">—</span></div>
+            <div class="hud-tile"><span class="caps">Video · AI fps</span><span id="fps" class="hud-num">—</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom row -->
+      <section class="bottom">
+        <article class="card" data-live>
+          <div class="card-head">
+            <div><h2 class="card-title"><svg class="icon"><use href="#i-arm"/></svg>Robot pose</h2>
+              <p class="sub">commanded angles · the servos don't report back</p></div>
+            <span id="arm-chip" class="chip chip-neutral">—</span>
+          </div>
+          <div id="pose-name" class="caps">—</div>
+          <ul id="joints" class="joints"></ul>
+        </article>
+
+        <article class="card" data-live>
+          <div class="card-head">
+            <div><h2 class="card-title"><svg class="icon"><use href="#i-light"/></svg>Lights</h2>
+              <p class="sub">PWM level 0–255</p></div>
+          </div>
+          <div class="light-row">
+            <div class="row-between"><span>Strip (UV stand-in)</span><span id="strip-text" class="num">—</span></div>
+            <div class="meter"><span id="strip-bar"></span></div>
+          </div>
+          <div class="light-row">
+            <div class="row-between"><span>Arm light</span><span id="armlight-text" class="num">—</span></div>
+            <div class="meter"><span id="armlight-bar"></span></div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div><h2 class="card-title"><svg class="icon"><use href="#i-check"/></svg>Checks · Tests</h2>
+              <p class="sub">over SSH · unit tests · detection</p></div>
+          </div>
+          <div class="btn-row">
+            <button id="run-checks" class="btn" type="button">Run checks</button>
+            <button id="run-detect" class="btn" type="button" data-needs-token>Run detection</button>
+            <button class="btn" type="button" data-tests="laptop">Tests: laptop</button>
+            <button class="btn" type="button" data-tests="pi">Tests: Pi</button>
+          </div>
+          <p class="small muted token-line" hidden></p>
+          <p id="detect-result" class="small msg" aria-live="polite"></p>
+          <ul id="checks" class="checks"></ul>
+          <p id="checks-time" class="small muted"></p>
+          <p id="test-result" class="small result"></p>
+          <pre id="test-log" class="log" aria-live="polite" hidden></pre>
+          <details class="snapshot">
+            <summary>Camera snapshot over SSH</summary>
+            <p class="small muted">Takes one photo on the Pi. Only works while the robot program isn't using that camera.</p>
+            <div class="btn-row">
+              <select id="camera" aria-label="Camera">
+                <option value="webcam">Front webcam</option>
+                <option value="picam">Pi Camera (back)</option>
+              </select>
+              <select id="rotate" aria-label="Rotation">
+                <option value="0">No rotation</option>
+                <option value="90">Rotate 90° ↻</option>
+                <option value="180">Rotate 180°</option>
+                <option value="270">Rotate 90° ↺</option>
+              </select>
+              <label class="check"><input id="detect" type="checkbox" checked> Find people</label>
+              <button id="snap" class="btn" type="button">Take snapshot</button>
+            </div>
+            <p id="snap-info" class="small muted"></p>
+            <img id="snap-img" class="snap-img" alt="" hidden>
+          </details>
+        </article>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- SSH connection (for checks, Pi tests and snapshots) -->
+<dialog id="settings" class="dialog">
+  <form id="conn-form" class="form" autocomplete="off">
+    <h2>SSH connection</h2>
+    <p class="small muted">Used for status checks, the Pi's unit tests and snapshots. The live feed doesn't need it.</p>
+    <label>Pi address <input id="host" value="robot1.local" spellcheck="false"></label>
+    <label>Username <input id="user" value="pi" spellcheck="false"></label>
+    <label>Password <span class="small muted">(only if the SSH key isn't set up; kept in memory until you close the panel)</span>
+      <input id="password" type="password">
+    </label>
+    <p id="conn-detail" class="small muted"></p>
+    <div class="btn-row">
+      <button type="button" class="btn btn-stop" data-stop><svg class="icon"><use href="#i-stop"/></svg>STOP</button>
+      <button type="submit" class="btn btn-primary">Connect</button>
+      <button type="button" id="forget" class="btn">Forget password</button>
+      <button type="button" class="btn btn-ghost" data-close>Close</button>
+    </div>
+    <p class="small msg fail" data-stop-msg></p>
+  </form>
+</dialog>
+
+<!-- PIR off: hold to confirm -->
+<dialog id="pir-dialog" class="dialog">
+  <h2>Turn the PIR lock off?</h2>
+  <p>For tests only. While it's off, <strong>the robot won't stop when a person comes near</strong>.
+     It turns itself back on after 10 minutes, and when the ESP32 restarts.</p>
+  <div class="btn-row">
+    <button type="button" class="btn btn-stop" data-stop><svg class="icon"><use href="#i-stop"/></svg>STOP</button>
+    <button id="pir-hold" class="btn btn-hold" type="button">
+      <span class="hold-fill" aria-hidden="true"></span>
+      <span class="hold-label">Hold to turn PIR off</span>
+    </button>
+    <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+  </div>
+  <p id="pir-msg" class="small msg" aria-live="polite"></p>
+  <p class="small msg fail" data-stop-msg></p>
+</dialog>
+
+<!-- Big map -->
+<dialog id="map-dialog" class="dialog dialog-wide">
+  <div class="card-head">
+    <div><h2>Explorer map</h2><p class="sub">rough (dead reckoning, drifts) · 50 cm grid · ↑ = start facing</p></div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-stop" data-stop><svg class="icon"><use href="#i-stop"/></svg>STOP</button>
+      <button type="button" class="btn btn-ghost" data-close>Close</button>
+    </div>
+  </div>
+  <div class="map-wrap map-big"><canvas id="map-big" aria-label="Rough map, large"></canvas><span class="map-north">↑ = start facing · <span data-grid-step>grid 50 cm</span></span></div>
+  <p class="small msg fail" data-stop-msg></p>
+</dialog>
+
+<!-- Robot in 3D: the model, turnable. The arm is a fixed pose, not the live servo angles. -->
+<dialog id="robot3d-dialog" class="dialog dialog-wide">
+  <div class="card-head">
+    <div><h2>Robot model</h2><p class="sub r3d-sub-row"><span id="robot3d-sub">the arm is a fixed pose, not the live servo angles</span> <span id="robot3d-chip" class="chip chip-neutral" hidden>&mdash;</span></p></div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-stop" data-stop><svg class="icon"><use href="#i-stop"/></svg>STOP</button>
+      <button type="button" class="btn btn-ghost" data-close>Close</button>
+    </div>
+  </div>
+  <div class="r3d-wrap">
+    <canvas id="robot3d-canvas" aria-label="3D model of the robot. Drag to turn it."></canvas>
+    <img id="robot3d-still" class="r3d-still" data-robot-img="" alt="" hidden>
+  </div>
+  <p id="robot3d-note" class="small muted" hidden>Interactive 3D is available when no mission is running (loading it pauses the page for a moment).</p>
+  <div id="robot3d-views" class="btn-row" role="group" aria-label="Camera view">
+    <button type="button" class="btn btn-ghost" data-r3d-view="iso">3/4</button>
+    <button type="button" class="btn btn-ghost" data-r3d-view="front">Front</button>
+    <button type="button" class="btn btn-ghost" data-r3d-view="side">Side</button>
+    <button type="button" class="btn btn-ghost" data-r3d-view="back">Back</button>
+    <button type="button" class="btn btn-ghost" data-r3d-view="top">Top</button>
+  </div>
+  <p class="small msg fail" data-stop-msg></p>
+</dialog>
+
+<!-- Past missions drawer -->
+<div id="drawer-scrim" class="scrim" hidden></div>
+<aside id="drawer" class="drawer" aria-label="Past missions" aria-hidden="true" inert>
+  <div class="drawer-head">
+    <h2>Past missions</h2>
+    <button id="close-missions" class="btn btn-ghost" type="button" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="drawer-body">
+    <table class="missions">
+      <thead><tr><th>Start</th><th>Time</th><th>End</th><th>Items</th><th>Min V</th></tr></thead>
+      <tbody id="missions"></tbody>
+    </table>
+    <p id="missions-msg" class="small muted"></p>
+    <h3>Events</h3>
+    <ol id="events" class="events"></ol>
+  </div>
+</aside>
+
+<!-- three.js r128, vendored (the panel runs on the laptop hotspot, no internet) -->
+<script src="{{ url_for('static', filename='vendor/three-r128/three.min.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/three-r128/RoundedBoxGeometry.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/three-r128/RoomEnvironment.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/three-r128/OrbitControls.js') }}"></script>
+<script src="{{ url_for('static', filename='robot3d/robot3d.js') }}"></script>
+<script src="{{ url_for('static', filename='panel.js') }}"></script>
+</body>
+</html>

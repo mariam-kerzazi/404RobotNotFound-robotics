@@ -1,0 +1,48 @@
+{
+  "note": "Servo degrees -> 3D arm joints. Rest [90,90,90,90,90] measured from the side photo after the shoulder horn remount (2026-12-09, Photo 1c): shoulder link vertical, forearm level, within ~5 deg. Directions from the user watching single-joint moves: base up = turns left, shoulder up = tips FORWARD (new servo, 2026-12-09 evening; the old one was the other way), upper up = raises the forearm (absolute: parallel linkage), wrist up = rolls the claw to the right, claw down = closes. The model's built pose leans the shoulder back 11.8 deg and the forearm 15.3 deg down.",
+  "known_errors": [
+    "wrist roll also opens the claw a few degrees (not modelled)",
+    "upper sags under load after long reaches (about 2 cm at the claw); the model shows the commanded angle"
+  ],
+  "joints": {
+    "base": {
+      "axis": "y",
+      "deg_at_model_zero": 90,
+      "sign": 1,
+      "min": 10,
+      "max": 170
+    },
+    "shoulder": {
+      "axis": "z",
+      "deg_at_model_zero": 78.2,
+      "sign": -1,
+      "min": 60,
+      "max": 170
+    },
+    "upper": {
+      "axis": "z",
+      "deg_at_model_zero": 74.7,
+      "sign": 1,
+      "min": 10,
+      "max": 170,
+      "absolute": true
+    },
+    "wrist": {
+      "axis": "x",
+      "deg_at_model_zero": 90,
+      "sign": 1,
+      "min": 10,
+      "max": 170
+    }
+  },
+  "claw": {
+    "closed_deg": 60,
+    "open_deg": 90,
+    "closed_rad": -0.2,
+    "open_rad": 0
+  },
+  "unverified": [
+    "shoulder scale (1 servo deg = 1 link deg assumed): needs a rest vs 110/120 photo or ruler check with the new servo",
+    "shoulder safe maximum (forward): not tested yet; 170 kept for now"
+  ]
+}

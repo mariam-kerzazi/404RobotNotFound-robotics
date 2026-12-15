@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Render the robot stills</title>
+<!--
+  Makes the robot pictures in renders/ from robot3d.js: robot-{light,dark}.png (1020x680, 3/4 view, transparent)
+  and robot-thumb-{light,dark}.png (128x128, cropped to the robot).
+  Open /static/robot3d/render-still.html with the panel running and save each link into panel/static/robot3d/renders/.
+  Do it again whenever the model changes. (These replace a live WebGL scene on the page: building it froze the page.)
+-->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 20px; display: grid; gap: 16px; }
+  .row { display: flex; gap: 16px; flex-wrap: wrap; }
+  figure { margin: 0; display: grid; gap: 6px; }
+  img { width: 320px; border: 1px solid #ccc; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+  .dark img { background: #0f1626; }
+  #c { position: absolute; left: -10000px; width: 600px; height: 400px; }
+  .thumb img { width: 128px; }
+</style>
+</head>
+<body>
+<h1>Robot stills</h1>
+<div class="row" id="out"></div>
+<canvas id="c"></canvas>
+<script src="../vendor/three-r128/three.min.js"></script>
+<script src="../vendor/three-r128/RoundedBoxGeometry.js"></script>
+<script src="../vendor/three-r128/RoomEnvironment.js"></script>
+<script src="../vendor/three-r128/OrbitControls.js"></script>
+<script src="robot3d.js"></script>
+<script>
+  // 600x400 CSS px at pixel ratio 1.7 = 1020x680 PNG, transparent, 3/4 view (keeps each file under 300 KB).
+  const canvas = document.getElementById("c");
+  const scene = createRobotScene(canvas, { interactive: true, theme: "light", pixelRatio: 1.7 });
+  window.stills = {};
+
+  // Square crop around the robot (non-transparent pixels), scaled to 128x128.
+  function thumb(source) {
+    const w = source.width, h = source.height;
+    const g = Object.assign(document.createElement("canvas"), { width: w, height: h }).getContext("2d");
+    g.drawImage(source, 0, 0);
+    const px = g.getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = 0, y1 = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (px[(y * w + x) * 4 + 3] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    const side = Math.max(x1 - x0, y1 - y0) * 1.06, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const out = Object.assign(document.createElement("canvas"), { width: 128, height: 128 });
+    const o = out.getContext("2d");
+    o.imageSmoothingQuality = "high";
+    o.drawImage(source, cx - side / 2, cy - side / 2, side, side, 0, 0, 128, 128);
+    return out.toDataURL("image/png");
+  }
+
+  function show(name, url, dark, small) {
+    window.stills[name] = url;
+    const f = document.createElement("figure");
+    f.className = (dark ? "dark " : "") + (small ? "thumb" : "");
+    f.innerHTML = `<img alt=""><a download="${name}.png">Save ${name}.png</a>`;
+    f.querySelector("img").src = url;
+    f.querySelector("a").href = url;
+    document.getElementById("out").append(f);
+  }
+
+  for (const theme of ["light", "dark"]) {
+    scene.setTheme(theme);                                   // renders
+    const url = canvas.toDataURL("image/png");               // same task as the render
+    show(`robot-${theme}`, url, theme === "dark", false);
+    const img = new Image();
+    img.onload = () => show(`robot-thumb-${theme}`, thumb(img), theme === "dark", true);
+    img.src = url;
+  }
+  scene.dispose();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+pi/logs/
+.pio/
+build/
+esp32/backups/
+pi/secrets/
+panel/secrets/

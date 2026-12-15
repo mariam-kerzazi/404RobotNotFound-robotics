@@ -1,0 +1,25 @@
+# The robot program (robotd.py) as a systemd USER service: starts at boot, restarts if it crashes.
+# It runs as the pi user, so it can be stopped and started without sudo:
+#   systemctl --user stop robot      # before running a test script (they need the ESP32 and camera)
+#   systemctl --user start robot
+#   systemctl --user status robot
+#   journalctl --user -u robot -f    # its messages (also in pi/logs/robot.log)
+# Install: pi/scripts/install_service.sh (see the README).
+# At boot it is IDLE: it never starts a mission by itself.
+
+[Unit]
+Description=404RobotNotFound robot program (robotd): live feed for the panel, missions
+
+[Service]
+Type=simple
+WorkingDirectory=%h/404RobotNotFound-robotics/pi
+ExecStart=%h/.venvs/robot404/bin/python robotd.py
+Environment=PYTHONUNBUFFERED=1
+# Ctrl+C, so robotd's clean-up runs: wheels stop, lights off, serial port closed.
+KillSignal=SIGINT
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
